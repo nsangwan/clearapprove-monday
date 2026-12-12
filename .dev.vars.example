@@ -1,0 +1,3 @@
+# Optional local development secrets (copy to .dev.vars — never commit real values)
+# MONDAY_SIGNING_SECRET=your-monday-app-signing-secret
+# MONDAY_API_TOKEN=your-monday-oauth-or-personal-api-token

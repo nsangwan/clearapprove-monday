@@ -1,0 +1,115 @@
+{
+  "manifest_version": "2026-10",
+  "app": {
+    "name": "ClearApprove — Approvals, Inline File Preview & Audit Trail",
+    "slug": "clearapprove-monday",
+    "version": "1.0.0",
+    "tagline": "Multi-stage sequential & parallel approvals with side-by-side SOW/invoice preview, deterministic AI cross-checks, two-way column sync, and never-locked SHA-256 audit trails.",
+    "category": ["Project Management", "Operations", "Finance & Procurement", "Compliance"],
+    "developer": {
+      "name": "ClearApprove Systems",
+      "website_url": "https://clearapprove-monday.nitin-sngwn.workers.dev",
+      "privacy_policy_url": "https://clearapprove-monday.nitin-sngwn.workers.dev/privacy",
+      "terms_of_service_url": "https://clearapprove-monday.nitin-sngwn.workers.dev/terms",
+      "how_to_use_url": "https://clearapprove-monday.nitin-sngwn.workers.dev/how-to-use",
+      "support_url": "https://clearapprove-monday.nitin-sngwn.workers.dev/support",
+      "support_email": "support@clearapprove.dev"
+    }
+  },
+  "oauth": {
+    "scopes": [
+      "boards:read",
+      "boards:write",
+      "updates:write",
+      "assets:read",
+      "users:read",
+      "notifications:write"
+    ]
+  },
+  "features": [
+    {
+      "type": "AppFeatureItemView",
+      "name": "ClearApprove Item Approval & Inline Document Verifier",
+      "slug": "clearapprove-item-view",
+      "url": "https://clearapprove-monday.nitin-sngwn.workers.dev/item-view",
+      "description": "Inspect attached SOWs, invoices, and creative proofs inline side-by-side, verify amounts deterministically against board columns, record multi-stage approvals, and sync status columns + item updates automatically."
+    },
+    {
+      "type": "AppFeatureBoardView",
+      "name": "ClearApprove Board Queue, Rule Compiler & Audit Ledger",
+      "slug": "clearapprove-board-view",
+      "url": "https://clearapprove-monday.nitin-sngwn.workers.dev/board-view",
+      "description": "Manage board-wide sequential and parallel approval queues, compile plain-English routing policies with a 5-item dry-run proof table, configure SLA reminder escalations, and export tamper-evident SHA-256 audit trails with zero historical data lockouts."
+    },
+    {
+      "type": "AppFeatureIntegrationWebhook",
+      "name": "ClearApprove Two-Way Status & Column Trigger Webhook",
+      "slug": "clearapprove-integration-webhook",
+      "webhook_url": "https://clearapprove-monday.nitin-sngwn.workers.dev/api/v1/webhooks/monday",
+      "supported_events": [
+        "change_column_value",
+        "create_item",
+        "app_subscription_changed"
+      ],
+      "authentication": "monday_jwt_hs256"
+    }
+  ],
+  "monetization": {
+    "provider": "monday_native_monetization",
+    "zero_historical_lockout_guarantee": true,
+    "plans": [
+      {
+        "plan_id": "free",
+        "name": "Free Starter",
+        "price_monthly_usd": 0,
+        "max_users": 3,
+        "monthly_ai_tokens": 25000,
+        "highlights": [
+          "Up to 3 active approvers/submitters",
+          "Sequential & parallel stages with inline file preview",
+          "Two-way monday.com Item Updates & Status column sync",
+          "Permanent read & CSV export of all historical SHA-256 audit logs (zero lockout)"
+        ]
+      },
+      {
+        "plan_id": "team",
+        "name": "Team",
+        "price_monthly_usd": 19,
+        "max_users": 15,
+        "monthly_ai_tokens": 150000,
+        "highlights": [
+          "Up to 15 active users",
+          "Plain-English AI Rule Compiler + 5-item dry-run proof table",
+          "Custom SLA overdue reminder policies",
+          "Permanent zero-lockout historical audit exports"
+        ]
+      },
+      {
+        "plan_id": "pro",
+        "name": "Pro",
+        "price_monthly_usd": 39,
+        "max_users": 50,
+        "monthly_ai_tokens": 500000,
+        "highlights": [
+          "Up to 50 active users",
+          "500,000 monthly tokens for AI Attachment-vs-Board Cross-Check & Co-Pilot",
+          "Multi-department conditional routing rules",
+          "Priority 8-business-hour support SLA"
+        ]
+      },
+      {
+        "plan_id": "enterprise",
+        "name": "Enterprise",
+        "price_monthly_usd": 79,
+        "max_users": -1,
+        "monthly_ai_tokens": 2000000,
+        "highlights": [
+          "Unlimited users across all monday.com boards",
+          "2,000,000 monthly AI verification tokens",
+          "Cryptographic SHA-256 chain verification API for SOC 2 & ISO 27001 auditors",
+          "Dedicated 2-business-hour support SLA"
+        ]
+      }
+    ]
+  }
+}

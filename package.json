@@ -1,0 +1,26 @@
+{
+  "name": "clearapprove-monday",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ClearApprove for monday.com — Multi-stage sequential & parallel approvals, inline attachment preview, deterministic AI cross-checks, and zero-lockout SHA-256 audit trails on Cloudflare Workers + SQLite Durable Objects.",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "types": "wrangler types",
+    "build:client": "node scripts/build-client.mjs",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.client.json --noEmit && tsc -p test/tsconfig.json --noEmit",
+    "build": "npm run build:client && npm run typecheck && wrangler deploy --dry-run",
+    "dev": "npm run build:client && wrangler dev",
+    "test": "vitest run",
+    "deploy": "npm run build:client && wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.11.1",
+    "esbuild": "0.28.2",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12",
+    "wrangler": "4.172.1"
+  }
+}

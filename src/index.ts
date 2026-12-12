@@ -1,0 +1,514 @@
+import manifestJson from "../monday-app-manifest.json";
+import { ApprovalBoardDO } from "./do/ApprovalBoardDO";
+import type { BoardColumnsForVerification } from "./ai/verify-attachment";
+import { MondayJwtError, resolveRequestSession } from "./monday/jwt";
+import { ApprovalWorkflowError, unwrapDoRpc } from "./shared/rpc";
+import type {
+  ApprovalItemWorkflow,
+  DecisionAction,
+  SampleBoardItem,
+  StageBlueprint,
+  SubscriptionPlanId,
+} from "./shared/types";
+import { CLIENT_BUNDLE_ETAG, CLIENT_BUNDLE_JS } from "./ui/client-bundle.generated";
+import {
+  renderHowToUsePage,
+  renderPrivacyPage,
+  renderSupportPage,
+  renderTermsPage,
+  renderWorkspacePage,
+} from "./ui/pages";
+import { APP_STYLES_CSS } from "./ui/styles";
+
+export { ApprovalBoardDO };
+
+const HTML_SECURITY_HEADERS: Record<string, string> = {
+  "Content-Type": "text/html; charset=utf-8",
+  "Content-Security-Policy":
+    "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self' blob:; frame-ancestors 'self' https://*.monday.com https://monday.com;",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+};
+
+const CORS_HEADERS: Record<string, string> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers":
+    "Content-Type, Authorization, X-Monday-Account-Id, X-Monday-Board-Id, X-Monday-User-Id, X-Monday-User-Name, X-Monday-User-Role",
+};
+
+function htmlResponse(html: string, status = 200): Response {
+  return new Response(html, {
+    status,
+    headers: HTML_SECURITY_HEADERS,
+  });
+}
+
+function jsonResponse(payload: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
+  return Response.json(payload, {
+    status,
+    headers: {
+      ...CORS_HEADERS,
+      "X-Content-Type-Options": "nosniff",
+      ...extraHeaders,
+    },
+  });
+}
+
+function getBoardStub(env: Env, accountId: string, boardId: string) {
+  const doName = `acct:${accountId}:board:${boardId}`;
+  return env.APPROVAL_BOARD_DO.getByName(doName);
+}
+
+export default {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const startMs = Date.now();
+    const url = new URL(request.url);
+    const { pathname } = url;
+
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: CORS_HEADERS });
+    }
+
+    try {
+      // --- Static & Marketplace HTML Routes ---
+      if (request.method === "GET") {
+        if (pathname === "/") {
+          return htmlResponse(renderWorkspacePage("overview"));
+        }
+        if (pathname === "/item-view") {
+          return htmlResponse(renderWorkspacePage("item-view"));
+        }
+        if (pathname === "/board-view") {
+          return htmlResponse(renderWorkspacePage("board-view"));
+        }
+        if (pathname === "/how-to-use") {
+          return htmlResponse(renderHowToUsePage());
+        }
+        if (pathname === "/privacy") {
+          return htmlResponse(renderPrivacyPage());
+        }
+        if (pathname === "/terms") {
+          return htmlResponse(renderTermsPage());
+        }
+        if (pathname === "/support") {
+          return htmlResponse(renderSupportPage());
+        }
+        if (pathname === "/styles.css") {
+          return new Response(APP_STYLES_CSS, {
+            headers: {
+              "Content-Type": "text/css; charset=utf-8",
+              "Cache-Control": "public, max-age=300",
+              "X-Content-Type-Options": "nosniff",
+            },
+          });
+        }
+        if (pathname === "/app.js") {
+          return new Response(CLIENT_BUNDLE_JS, {
+            headers: {
+              "Content-Type": "application/javascript; charset=utf-8",
+              ETag: `"${CLIENT_BUNDLE_ETAG}"`,
+              "Cache-Control": "public, max-age=300",
+              "X-Content-Type-Options": "nosniff",
+            },
+          });
+        }
+        if (pathname === "/monday-app-manifest.json") {
+          return jsonResponse(manifestJson);
+        }
+        if (pathname === "/api/v1/health") {
+          return jsonResponse({
+            status: "ok",
+            app: env.APP_NAME,
+            version: env.APP_VERSION,
+            aiModel: env.AI_MODEL_ID,
+            jwtVerificationConfigured: Boolean(env.MONDAY_SIGNING_SECRET),
+          });
+        }
+      }
+
+      // --- monday.com Integration Webhook Endpoint (handles challenge handshake + item events) ---
+      if (pathname === "/api/v1/webhooks/monday" && request.method === "POST") {
+        const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+        if (typeof body.challenge === "string") {
+          // monday.com webhook registration challenge handshake
+          return jsonResponse({ challenge: body.challenge });
+        }
+
+        const session = await resolveRequestSession(request, env.MONDAY_SIGNING_SECRET);
+        const eventObj = (body.event && typeof body.event === "object" ? body.event : {}) as Record<
+          string,
+          unknown
+        >;
+        const boardId = String(eventObj.boardId ?? session.boardId);
+        const stub = getBoardStub(env, session.accountId, boardId);
+
+        if (eventObj.type === "create_item" && eventObj.pulseId) {
+          const wf = await unwrapDoRpc(
+            stub.createWorkflow({
+              accountId: session.accountId,
+              boardId,
+              itemId: String(eventObj.pulseId),
+              itemName: String(eventObj.pulseName ?? `Monday Item #${eventObj.pulseId}`),
+              actorId: String(eventObj.userId ?? session.userId),
+              actorName: session.userName,
+              amountCents: 250_000,
+              budgetCents: 300_000,
+            })
+          );
+          return jsonResponse({ handled: true, eventType: "create_item", workflow: wf });
+        }
+
+        return jsonResponse({ handled: true, accountId: session.accountId, boardId });
+      }
+
+      // --- Authenticated / Sandbox API Routes ---
+      if (pathname.startsWith("/api/v1/")) {
+        const session = await resolveRequestSession(request, env.MONDAY_SIGNING_SECRET);
+
+        if (pathname === "/api/v1/board" && request.method === "GET") {
+          const stub = getBoardStub(env, session.accountId, session.boardId);
+          const snapshot = await stub.getBoardSnapshot(session.accountId, session.boardId);
+          return jsonResponse({
+            session: {
+              authMode: session.authMode,
+              accountId: session.accountId,
+              boardId: session.boardId,
+            },
+            ...snapshot,
+          });
+        }
+
+        if (pathname === "/api/v1/items" && request.method === "POST") {
+          const body = (await request.json()) as {
+            boardId?: string;
+            itemId: string;
+            itemName: string;
+            amountCents: number;
+            budgetCents: number;
+            currency?: string;
+            dueDate?: string;
+            department?: string;
+            vendorTier?: ApprovalItemWorkflow["vendorTier"];
+            counterparty?: string;
+            priority?: ApprovalItemWorkflow["priority"];
+            category?: string;
+            targetStatusColumnId?: string;
+            stages?: StageBlueprint[];
+          };
+          const boardId = body.boardId ?? session.boardId;
+          const stub = getBoardStub(env, session.accountId, boardId);
+          const wf = await unwrapDoRpc(
+            stub.createWorkflow({
+              accountId: session.accountId,
+              boardId,
+              itemId: String(body.itemId),
+              itemName: body.itemName,
+              actorId: session.userId,
+              actorName: session.userName,
+              amountCents: body.amountCents,
+              budgetCents: body.budgetCents,
+              currency: body.currency,
+              dueDate: body.dueDate,
+              department: body.department,
+              vendorTier: body.vendorTier,
+              counterparty: body.counterparty,
+              priority: body.priority,
+              category: body.category,
+              targetStatusColumnId: body.targetStatusColumnId,
+              stages: body.stages,
+            })
+          );
+          return jsonResponse({ workflow: wf }, 201);
+        }
+
+        const itemDetailMatch = /^\/api\/v1\/items\/([^/]+)$/.exec(pathname);
+        if (itemDetailMatch && request.method === "GET") {
+          const itemId = decodeURIComponent(itemDetailMatch[1]);
+          const stub = getBoardStub(env, session.accountId, session.boardId);
+          const detail = await unwrapDoRpc(
+            stub.getItemDetail(session.accountId, session.boardId, itemId)
+          );
+          return jsonResponse(detail);
+        }
+
+        const decideMatch = /^\/api\/v1\/items\/([^/]+)\/decide$/.exec(pathname);
+        if (decideMatch && request.method === "POST") {
+          const itemId = decodeURIComponent(decideMatch[1]);
+          const body = (await request.json()) as {
+            boardId?: string;
+            stageId?: string;
+            decision: DecisionAction;
+            comment?: string;
+            actorRole?: string;
+            isAdminOverride?: boolean;
+          };
+          const boardId = body.boardId ?? session.boardId;
+          const stub = getBoardStub(env, session.accountId, boardId);
+          const outcome = await unwrapDoRpc(
+            stub.submitStageDecision({
+              accountId: session.accountId,
+              boardId,
+              itemId,
+              stageId: body.stageId,
+              actorId: session.userId,
+              actorName: session.userName,
+              actorRole: body.actorRole ?? session.userRole,
+              decision: body.decision,
+              comment: body.comment ?? "",
+              isAdminOverride: body.isAdminOverride,
+            })
+          );
+          return jsonResponse(outcome);
+        }
+
+        const resubmitMatch = /^\/api\/v1\/items\/([^/]+)\/resubmit$/.exec(pathname);
+        if (resubmitMatch && request.method === "POST") {
+          const itemId = decodeURIComponent(resubmitMatch[1]);
+          const body = (await request.json().catch(() => ({}))) as {
+            boardId?: string;
+            note?: string;
+            updatedAmountCents?: number;
+          };
+          const boardId = body.boardId ?? session.boardId;
+          const stub = getBoardStub(env, session.accountId, boardId);
+          const wf = await unwrapDoRpc(
+            stub.resubmitWorkflow({
+              accountId: session.accountId,
+              boardId,
+              itemId,
+              actorId: session.userId,
+              actorName: session.userName,
+              note: body.note ?? "Resubmitted item for Stage 1 review.",
+              updatedAmountCents: body.updatedAmountCents,
+            })
+          );
+          return jsonResponse({ workflow: wf });
+        }
+
+        if (pathname === "/api/v1/compile-rule" && request.method === "POST") {
+          const body = (await request.json()) as {
+            accountId?: string;
+            boardId?: string;
+            prompt: string;
+            sampleItems?: SampleBoardItem[];
+            saveRule?: boolean;
+            preferDeterministicOnly?: boolean;
+          };
+          const accountId = body.accountId ?? session.accountId;
+          const boardId = body.boardId ?? session.boardId;
+          const stub = getBoardStub(env, accountId, boardId);
+          const compiled = await unwrapDoRpc(
+            stub.compilePolicyRule({
+              accountId,
+              boardId,
+              actorId: session.userId,
+              actorName: session.userName,
+              prompt: body.prompt,
+              sampleItems: body.sampleItems,
+              saveRule: body.saveRule,
+              preferDeterministicOnly: body.preferDeterministicOnly,
+            })
+          );
+          return jsonResponse(compiled);
+        }
+
+        if (pathname === "/api/v1/verify-attachment" && request.method === "POST") {
+          const body = (await request.json()) as {
+            accountId?: string;
+            boardId?: string;
+            itemId?: string;
+            attachmentName?: string;
+            documentText: string;
+            columns?: BoardColumnsForVerification;
+            itemColumns?: {
+              budget?: number;
+              amount?: number;
+              budgetCents?: number;
+              amountCents?: number;
+              currency?: string;
+              dueDate?: string;
+              counterparty?: string;
+            };
+            question?: string;
+            preferDeterministicOnly?: boolean;
+            enforceHardAiQuotaOnQuestion?: boolean;
+          };
+
+          if (!body.documentText || !body.documentText.trim()) {
+            throw new ApprovalWorkflowError(
+              "MISSING_DOCUMENT_TEXT",
+              "Provide attached SOW, invoice, or contract text in `documentText` so ClearApprove can extract totals and cross-check board columns.",
+              400
+            );
+          }
+
+          const accountId = body.accountId ?? session.accountId;
+          const boardId = body.boardId ?? session.boardId;
+          const normalizedColumns: BoardColumnsForVerification | undefined =
+            body.columns ??
+            (body.itemColumns
+              ? {
+                  budgetDollars: body.itemColumns.budget,
+                  amountDollars: body.itemColumns.amount,
+                  budgetCents: body.itemColumns.budgetCents,
+                  amountCents: body.itemColumns.amountCents,
+                  currency: body.itemColumns.currency,
+                  dueDate: body.itemColumns.dueDate,
+                  counterparty: body.itemColumns.counterparty,
+                }
+              : undefined);
+
+          const stub = getBoardStub(env, accountId, boardId);
+          const verified = await unwrapDoRpc(
+            stub.verifyAttachmentForItem({
+              accountId,
+              boardId,
+              actorId: session.userId,
+              actorName: session.userName,
+              itemId: body.itemId,
+              attachmentName: body.attachmentName ?? "Attached-Document.pdf",
+              documentText: body.documentText,
+              columns: normalizedColumns,
+              question: body.question,
+              preferDeterministicOnly: body.preferDeterministicOnly,
+              enforceHardAiQuotaOnQuestion: body.enforceHardAiQuotaOnQuestion,
+            })
+          );
+          return jsonResponse(verified);
+        }
+
+        if (pathname === "/api/v1/audit/verify" && request.method === "GET") {
+          const stub = getBoardStub(env, session.accountId, session.boardId);
+          const verification = await stub.verifyAuditChain();
+          return jsonResponse(verification);
+        }
+
+        if (pathname === "/api/v1/audit/export.csv" && request.method === "GET") {
+          const itemId = url.searchParams.get("itemId") ?? undefined;
+          const stub = getBoardStub(env, session.accountId, session.boardId);
+          const exported = await stub.exportAuditCsv(
+            session.accountId,
+            session.boardId,
+            itemId
+          );
+          return new Response(exported.csv, {
+            status: 200,
+            headers: {
+              ...CORS_HEADERS,
+              "Content-Type": "text/csv; charset=utf-8",
+              "Content-Disposition": `attachment; filename="clearapprove-audit-${session.boardId}.csv"`,
+              "X-ClearApprove-Chain-Valid": String(exported.verification.valid),
+              "X-ClearApprove-Head-Hash": exported.verification.headHash,
+              "X-ClearApprove-Plan": exported.planId,
+              "X-Content-Type-Options": "nosniff",
+            },
+          });
+        }
+
+        if (pathname === "/api/v1/subscription" && request.method === "POST") {
+          const body = (await request.json()) as { planId: SubscriptionPlanId };
+          const stub = getBoardStub(env, session.accountId, session.boardId);
+          const sub = await unwrapDoRpc(
+            stub.setSubscriptionPlan(session.accountId, body.planId, "sandbox_toggle")
+          );
+          return jsonResponse({ subscription: sub });
+        }
+
+        if (pathname === "/api/v1/reminders" && request.method === "POST") {
+          const body = (await request.json()) as {
+            intervalHours: number;
+            escalateToRole: string;
+            notifyMondayBell?: boolean;
+            enabled?: boolean;
+          };
+          const stub = getBoardStub(env, session.accountId, session.boardId);
+          const policy = await stub.configureReminderPolicy({
+            boardId: session.boardId,
+            intervalHours: body.intervalHours,
+            escalateToRole: body.escalateToRole,
+            notifyMondayBell: body.notifyMondayBell ?? true,
+            enabled: body.enabled ?? true,
+          });
+          return jsonResponse({ reminderPolicy: policy });
+        }
+      }
+
+      ctx.waitUntil(
+        Promise.resolve().then(() => {
+          console.log(
+            JSON.stringify({
+              message: "route_not_found",
+              method: request.method,
+              path: pathname,
+              durationMs: Date.now() - startMs,
+            })
+          );
+        })
+      );
+
+      return jsonResponse(
+        {
+          error: `Route ${request.method} ${pathname} does not exist. Visit / for the ClearApprove workspace or /how-to-use for API and monday.com documentation.`,
+          code: "ROUTE_NOT_FOUND",
+        },
+        404
+      );
+    } catch (error) {
+      if (error instanceof MondayJwtError) {
+        console.error(
+          JSON.stringify({
+            message: "monday_jwt_auth_rejected",
+            code: error.code,
+            path: pathname,
+            durationMs: Date.now() - startMs,
+          })
+        );
+        return jsonResponse(
+          {
+            error: error.message,
+            code: error.code,
+          },
+          401
+        );
+      }
+
+      if (error instanceof ApprovalWorkflowError) {
+        console.error(
+          JSON.stringify({
+            message: "workflow_domain_error",
+            code: error.code,
+            status: error.status,
+            path: pathname,
+            durationMs: Date.now() - startMs,
+          })
+        );
+        return jsonResponse(
+          {
+            error: error.message,
+            code: error.code,
+          },
+          error.status
+        );
+      }
+
+      const errMsg = error instanceof Error ? error.message : String(error);
+      console.error(
+        JSON.stringify({
+          message: "unhandled_worker_error",
+          error: errMsg,
+          path: pathname,
+          durationMs: Date.now() - startMs,
+        })
+      );
+      return jsonResponse(
+        {
+          error:
+            "ClearApprove encountered an unexpected server error while processing your request. Your SQLite Durable Object audit trail was not altered.",
+          code: "INTERNAL_ERROR",
+        },
+        500
+      );
+    }
+  },
+} satisfies ExportedHandler<Env>;
