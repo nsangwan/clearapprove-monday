@@ -7,13 +7,16 @@
     "tagline": "Multi-stage sequential & parallel approvals with side-by-side SOW/invoice preview, deterministic AI cross-checks, two-way column sync, and never-locked SHA-256 audit trails.",
     "category": ["Project Management", "Operations", "Finance & Procurement", "Compliance"],
     "developer": {
-      "name": "ClearApprove Systems",
-      "website_url": "https://clearapprove-monday.nitin-sngwn.workers.dev",
-      "privacy_policy_url": "https://clearapprove-monday.nitin-sngwn.workers.dev/privacy",
-      "terms_of_service_url": "https://clearapprove-monday.nitin-sngwn.workers.dev/terms",
-      "how_to_use_url": "https://clearapprove-monday.nitin-sngwn.workers.dev/how-to-use",
-      "support_url": "https://clearapprove-monday.nitin-sngwn.workers.dev/support",
-      "support_email": "support@clearapprove.dev"
+      "name": "PiStack (ClearApprove Systems)",
+      "monday_app_id": "13051650",
+      "website_url": "https://clearapprove.preps.in",
+      "pricing_url": "https://clearapprove.preps.in/pricing",
+      "demo_video_url": "https://clearapprove.preps.in/demo-video",
+      "privacy_policy_url": "https://clearapprove.preps.in/privacy",
+      "terms_of_service_url": "https://clearapprove.preps.in/terms",
+      "how_to_use_url": "https://clearapprove.preps.in/how-to-use",
+      "support_url": "https://clearapprove.preps.in/support",
+      "support_email": "hello@preps.in"
     }
   },
   "oauth": {
@@ -31,21 +34,21 @@
       "type": "AppFeatureItemView",
       "name": "ClearApprove Item Approval & Inline Document Verifier",
       "slug": "clearapprove-item-view",
-      "url": "https://clearapprove-monday.nitin-sngwn.workers.dev/item-view",
+      "url": "https://clearapprove.preps.in/item-view",
       "description": "Inspect attached SOWs, invoices, and creative proofs inline side-by-side, verify amounts deterministically against board columns, record multi-stage approvals, and sync status columns + item updates automatically."
     },
     {
       "type": "AppFeatureBoardView",
       "name": "ClearApprove Board Queue, Rule Compiler & Audit Ledger",
       "slug": "clearapprove-board-view",
-      "url": "https://clearapprove-monday.nitin-sngwn.workers.dev/board-view",
+      "url": "https://clearapprove.preps.in/board-view",
       "description": "Manage board-wide sequential and parallel approval queues, compile plain-English routing policies with a 5-item dry-run proof table, configure SLA reminder escalations, and export tamper-evident SHA-256 audit trails with zero historical data lockouts."
     },
     {
       "type": "AppFeatureIntegrationWebhook",
       "name": "ClearApprove Two-Way Status & Column Trigger Webhook",
       "slug": "clearapprove-integration-webhook",
-      "webhook_url": "https://clearapprove-monday.nitin-sngwn.workers.dev/api/v1/webhooks/monday",
+      "webhook_url": "https://clearapprove.preps.in/api/v1/webhooks/monday",
       "supported_events": [
         "change_column_value",
         "create_item",

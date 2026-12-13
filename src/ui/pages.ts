@@ -1,9 +1,12 @@
 import { CLIENT_BUNDLE_ETAG } from "./client-bundle.generated";
+import { renderDemoVideoBodyHtml, renderPricingBodyHtml, SUPPORT_EMAIL } from "./marketplace";
 
 export type ActiveRouteKey =
   | "overview"
   | "item-view"
   | "board-view"
+  | "pricing"
+  | "demo-video"
   | "how-to-use"
   | "privacy"
   | "terms"
@@ -44,6 +47,8 @@ function renderDocumentShell(params: {
         ${navItem("/", "overview", "Live Workspace Overview")}
         ${navItem("/item-view", "item-view", "monday Item View")}
         ${navItem("/board-view", "board-view", "monday Board View & Rule Compiler")}
+        ${navItem("/pricing", "pricing", "monday Pricing")}
+        ${navItem("/demo-video", "demo-video", "3-Step Demo Walkthrough")}
         ${navItem("/how-to-use", "how-to-use", "How to Use Guide")}
         ${navItem("/privacy", "privacy", "Privacy Policy")}
         ${navItem("/terms", "terms", "Terms & Zero-Lockout SLA")}
@@ -59,10 +64,13 @@ function renderDocumentShell(params: {
   <footer class="footer-bar">
     <span>ClearApprove for monday.com v1.0.0 • Powered by Cloudflare Workers, SQLite Durable Objects &amp; Deterministic Rule ASTs</span>
     <span>
+      <a href="/pricing">Native monday Pricing</a> •
+      <a href="/demo-video">3-Step Demo Video</a> •
       <a href="/monday-app-manifest.json">Inspect monday-app-manifest.json</a> •
       <a href="/api/v1/audit/export.csv">Download Board SHA-256 Audit CSV (Always Unlocked)</a> •
       <a href="/privacy">Privacy Policy</a> •
-      <a href="/how-to-use">How to Use</a>
+      <a href="/how-to-use">How to Use</a> •
+      <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a>
     </span>
   </footer>
   ${
@@ -481,9 +489,17 @@ export function renderHowToUsePage(): string {
         Click <strong>Export Verified SHA-256 Audit CSV (Always Unlocked)</strong> from the Board View or Audit Ledger tab at any time. Even if your team downgrades to the Free Starter tier (≤3 seats), 100% of your historical approval records and cryptographic hash verification remain readable and downloadable forever.
       </p>
 
+      <h2>Reviewer Verification Checklist &amp; Engineering Support</h2>
+      <ul>
+        <li><strong>What Each Feature Is, What Happens on Use &amp; Why It Matters:</strong> The <em>Item View</em> renders attached files side-by-side and runs integer-cent column cross-checks so approvers catch SOW overages without blind downloads; the <em>Board View Rule Compiler</em> uses included Cloudflare Workers AI (0 monday AI credits) to compile zero-<code>eval()</code> JSON ASTs and display a 5-item Before &rarr; After routing proof table so bad rules never touch production items; the <em>SHA-256 Audit Ledger</em> seals every vote cryptographically in an isolated per-board SQLite Durable Object.</li>
+        <li><strong>Zero-Login Animated Walkthrough:</strong> Visit <a href="/demo-video"><code>/demo-video</code></a> for an instant self-playing 3-step product walkthrough.</li>
+        <li><strong>Direct Reviewer &amp; Customer Support Contact:</strong> <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a> (PiStack Engineering Support).</li>
+      </ul>
+
       <div class="btn-row" style="margin-block-start:1.5rem;">
         <a class="btn btn--primary" href="/item-view">Launch Interactive Item View Workspace</a>
         <a class="btn" href="/board-view">Launch Board Rule Compiler &amp; Proof Table</a>
+        <a class="btn" href="/demo-video">Watch 3-Step Animated Demo Walkthrough</a>
       </div>
     </article>
   `;
@@ -530,7 +546,7 @@ export function renderPrivacyPage(): string {
       <h2>5. Data Retention, Export &amp; Right to Erasure</h2>
       <ul>
         <li>Customers may export their complete SHA-256 audit log in CSV format at any time at zero cost, including after subscription cancellation or downgrade to the Free plan.</li>
-        <li>Workspace administrators may request immediate cryptographic deletion of their board Durable Object storage upon app uninstallation or by contacting <a href="mailto:privacy@clearapprove.dev">privacy@clearapprove.dev</a> (completed within 72 hours).</li>
+        <li>Workspace administrators may request immediate cryptographic deletion of their board Durable Object storage upon app uninstallation or by contacting <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a> (completed within 72 hours).</li>
       </ul>
     </article>
   `;
@@ -591,7 +607,7 @@ export function renderSupportPage(): string {
 
       <h2>1. Contact Channels &amp; Response-Time SLAs</h2>
       <ul>
-        <li><strong>Support Email:</strong> <a href="mailto:support@clearapprove.dev">support@clearapprove.dev</a> (include your monday.com Account ID and Board ID).</li>
+        <li><strong>Support Email:</strong> <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a> (include your monday.com Account ID and Board ID).</li>
         <li><strong>Enterprise Plan ($79/mo):</strong> ≤ 2 business hours initial engineering response.</li>
         <li><strong>Pro Plan ($39/mo):</strong> ≤ 8 business hours initial response.</li>
         <li><strong>Team ($19/mo) &amp; Free Starter:</strong> ≤ 1 business day response.</li>
@@ -611,6 +627,26 @@ export function renderSupportPage(): string {
     description: "Support channels, troubleshooting diagnostics, and response SLAs for ClearApprove.",
     activeRoute: "support",
     bodyHtml,
+  });
+}
+
+export function renderPricingPage(): string {
+  return renderDocumentShell({
+    title: "Native monday.com Pricing — ClearApprove for monday.com",
+    description:
+      "ClearApprove native monday.com Marketplace seat-tier pricing ($0 Free, $19 Team, $39 Pro, $79 Enterprise) with zero external checkout links and zero historical audit lockout.",
+    activeRoute: "pricing",
+    bodyHtml: renderPricingBodyHtml(),
+  });
+}
+
+export function renderDemoVideoPage(): string {
+  return renderDocumentShell({
+    title: "3-Step Animated Product Walkthrough — ClearApprove for monday.com",
+    description:
+      "Zero-login self-playing 3-step visual walkthrough of ClearApprove's plain-English rule compiler, deterministic 5-item routing proof table, inline SOW verifier, and SHA-256 monday.com sync.",
+    activeRoute: "demo-video",
+    bodyHtml: renderDemoVideoBodyHtml(),
   });
 }
 

@@ -11,8 +11,11 @@ import type {
   SubscriptionPlanId,
 } from "./shared/types";
 import { CLIENT_BUNDLE_ETAG, CLIENT_BUNDLE_JS } from "./ui/client-bundle.generated";
+import { buildLlmsTxt, buildRobotsTxt, buildSitemapXml } from "./ui/marketplace";
 import {
+  renderDemoVideoPage,
   renderHowToUsePage,
+  renderPricingPage,
   renderPrivacyPage,
   renderSupportPage,
   renderTermsPage,
@@ -82,6 +85,12 @@ export default {
         if (pathname === "/board-view") {
           return htmlResponse(renderWorkspacePage("board-view"));
         }
+        if (pathname === "/pricing" || pathname === "/monday-pricing") {
+          return htmlResponse(renderPricingPage());
+        }
+        if (pathname === "/demo-video") {
+          return htmlResponse(renderDemoVideoPage());
+        }
         if (pathname === "/how-to-use") {
           return htmlResponse(renderHowToUsePage());
         }
@@ -93,6 +102,33 @@ export default {
         }
         if (pathname === "/support") {
           return htmlResponse(renderSupportPage());
+        }
+        if (pathname === "/robots.txt") {
+          return new Response(buildRobotsTxt(), {
+            headers: {
+              "Content-Type": "text/plain; charset=utf-8",
+              "Cache-Control": "public, max-age=3600",
+              "X-Content-Type-Options": "nosniff",
+            },
+          });
+        }
+        if (pathname === "/sitemap.xml") {
+          return new Response(buildSitemapXml(), {
+            headers: {
+              "Content-Type": "application/xml; charset=utf-8",
+              "Cache-Control": "public, max-age=3600",
+              "X-Content-Type-Options": "nosniff",
+            },
+          });
+        }
+        if (pathname === "/llms.txt") {
+          return new Response(buildLlmsTxt(), {
+            headers: {
+              "Content-Type": "text/plain; charset=utf-8",
+              "Cache-Control": "public, max-age=3600",
+              "X-Content-Type-Options": "nosniff",
+            },
+          });
         }
         if (pathname === "/styles.css") {
           return new Response(APP_STYLES_CSS, {

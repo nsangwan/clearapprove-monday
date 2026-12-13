@@ -229,11 +229,14 @@ describe("Monday HS256 Web Crypto JWT, GraphQL Two-Way Sync & Marketplace Routes
     expect(createdBody.workflow.itemId).toBe("5501");
   });
 
-  it("serves all monday.com Marketplace routes (/, /item-view, /board-view, /how-to-use, /privacy, /terms, /support, manifest) with iframe CSP", async () => {
+  it("serves all monday.com Marketplace routes (/, /item-view, /board-view, /pricing, /demo-video, /how-to-use, /privacy, /terms, /support, /llms.txt, /sitemap.xml, /robots.txt, manifest) with native billing compliance", async () => {
     const routes = [
       "/",
       "/item-view",
       "/board-view",
+      "/pricing",
+      "/monday-pricing",
+      "/demo-video",
       "/how-to-use",
       "/privacy",
       "/terms",
@@ -249,6 +252,47 @@ describe("Monday HS256 Web Crypto JWT, GraphQL Two-Way Sync & Marketplace Routes
       const html = await res.text();
       expect(html).toContain("ClearApprove for monday.com");
     }
+
+    const pricingHtml = await (
+      await exports.default.fetch("https://clearapprove.test/pricing")
+    ).text();
+    expect(pricingHtml).toContain("Up to 3 users");
+    expect(pricingHtml).toContain("$0/mo");
+    expect(pricingHtml).toContain("Up to 15 users");
+    expect(pricingHtml).toContain("$19/mo");
+    expect(pricingHtml).toContain("Up to 50 users");
+    expect(pricingHtml).toContain("$39/mo");
+    expect(pricingHtml).toContain("Unlimited users");
+    expect(pricingHtml).toContain("$79/mo");
+    expect(pricingHtml).toContain("native monday.com Marketplace monetization");
+    expect(pricingHtml.toLowerCase()).not.toContain("polar.sh");
+
+    const howToHtml = await (
+      await exports.default.fetch("https://clearapprove.test/how-to-use")
+    ).text();
+    expect(howToHtml).toContain("hello@preps.in");
+
+    const demoHtml = await (
+      await exports.default.fetch("https://clearapprove.test/demo-video")
+    ).text();
+    expect(demoHtml).toContain("STEP 1 OF 3");
+    expect(demoHtml).toContain("STEP 2 OF 3");
+    expect(demoHtml).toContain("STEP 3 OF 3");
+
+    const llmsRes = await exports.default.fetch("https://clearapprove.test/llms.txt");
+    expect(llmsRes.status).toBe(200);
+    expect(await llmsRes.text()).toContain("13051650");
+
+    const sitemapRes = await exports.default.fetch("https://clearapprove.test/sitemap.xml");
+    expect(sitemapRes.status).toBe(200);
+    expect(sitemapRes.headers.get("Content-Type")).toContain("application/xml");
+    const sitemapXml = await sitemapRes.text();
+    expect(sitemapXml).toContain("https://clearapprove.preps.in/pricing");
+    expect(sitemapXml).toContain("https://clearapprove.preps.in/demo-video");
+
+    const robotsRes = await exports.default.fetch("https://clearapprove.test/robots.txt");
+    expect(robotsRes.status).toBe(200);
+    expect(await robotsRes.text()).toContain("Sitemap: https://clearapprove.preps.in/sitemap.xml");
 
     const manifestRes = await exports.default.fetch(
       "https://clearapprove.test/monday-app-manifest.json"
