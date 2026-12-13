@@ -674,9 +674,23 @@ class ClearApproveClientApp {
       }
 
       if (findingsBox) {
+        const firstFlag =
+          data.crossCheck.findings.find((f) => f.code !== "ALL_CHECKS_MATCHED") ??
+          data.crossCheck.findings[0];
+        const flagBtnHtml =
+          data.crossCheck.overallSeverity !== "matched"
+            ? `<div style="margin-block-top:0.5rem;">
+                <button type="button" class="btn" style="font-size:0.78rem;padding:0.3rem 0.65rem;" data-ops-report data-ops-rule="${escapeHtml(
+                  firstFlag?.code || "ATTACHMENT_MISMATCH"
+                )}" data-ops-detail="${escapeHtml(data.crossCheck.summaryBanner)}">
+                  Flag parsing or cross-check edge case — reports anonymized rule code to PiStack engineering
+                </button>
+              </div>`
+            : "";
         findingsBox.innerHTML =
           `<div class="callout callout--${escapeHtml(data.crossCheck.overallSeverity)}">
             <strong>${escapeHtml(data.crossCheck.summaryBanner)}</strong>
+            ${flagBtnHtml}
           </div>` +
           data.crossCheck.findings
             .map(

@@ -78,6 +78,7 @@ function renderDocumentShell(params: {
       ? `<script src="/app.js?v=${encodeURIComponent(CLIENT_BUNDLE_ETAG)}" defer></script>`
       : ""
   }
+  <script defer src="https://ops.preps.in/beacon.js" data-app="clearapprove-monday"></script>
 </body>
 </html>`;
 }

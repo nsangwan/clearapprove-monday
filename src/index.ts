@@ -22,13 +22,14 @@ import {
   renderWorkspacePage,
 } from "./ui/pages";
 import { APP_STYLES_CSS } from "./ui/styles";
+import { OPS_APP, emitOps, sanitizeOpsMessage } from "./opsTelemetry";
 
 export { ApprovalBoardDO };
 
 const HTML_SECURITY_HEADERS: Record<string, string> = {
   "Content-Type": "text/html; charset=utf-8",
   "Content-Security-Policy":
-    "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self' blob:; frame-ancestors 'self' https://*.monday.com https://monday.com;",
+    "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' https://ops.preps.in; connect-src 'self' https://ops.preps.in https://api.monday.com; frame-src 'self' blob:; frame-ancestors 'self' https://*.monday.com https://monday.com;",
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "strict-origin-when-cross-origin",
 };
@@ -323,6 +324,12 @@ export default {
         }
 
         if (pathname === "/api/v1/compile-rule" && request.method === "POST") {
+          emitOps(ctx, request, {
+            app: OPS_APP,
+            kind: "funnel",
+            stage: "real_run",
+            route: pathname,
+          });
           const body = (await request.json()) as {
             accountId?: string;
             boardId?: string;
@@ -346,10 +353,26 @@ export default {
               preferDeterministicOnly: body.preferDeterministicOnly,
             })
           );
+          if (!compiled.validationPassed) {
+            emitOps(ctx, request, {
+              app: OPS_APP,
+              kind: "friction",
+              route: pathname,
+              category: "verifier_fail",
+              rule: "RULE_AST_INVALID",
+              message: "Rule AST failed deterministic schema verification",
+            });
+          }
           return jsonResponse(compiled);
         }
 
         if (pathname === "/api/v1/verify-attachment" && request.method === "POST") {
+          emitOps(ctx, request, {
+            app: OPS_APP,
+            kind: "funnel",
+            stage: "real_run",
+            route: pathname,
+          });
           const body = (await request.json()) as {
             accountId?: string;
             boardId?: string;
@@ -411,6 +434,19 @@ export default {
               enforceHardAiQuotaOnQuestion: body.enforceHardAiQuotaOnQuestion,
             })
           );
+          if (verified.crossCheck.overallSeverity !== "matched") {
+            const firstFinding =
+              verified.crossCheck.findings.find((f) => f.code !== "ALL_CHECKS_MATCHED") ??
+              verified.crossCheck.findings[0];
+            emitOps(ctx, request, {
+              app: OPS_APP,
+              kind: "friction",
+              route: pathname,
+              category: "verifier_fail",
+              rule: firstFinding?.code || "ATTACHMENT_MISMATCH",
+              message: sanitizeOpsMessage(verified.crossCheck.summaryBanner),
+            });
+          }
           return jsonResponse(verified);
         }
 
@@ -510,6 +546,16 @@ export default {
       }
 
       if (error instanceof ApprovalWorkflowError) {
+        if (pathname === "/api/v1/compile-rule" || pathname === "/api/v1/verify-attachment") {
+          emitOps(ctx, request, {
+            app: OPS_APP,
+            kind: "friction",
+            route: pathname,
+            category: "verifier_fail",
+            rule: error.code,
+            message: sanitizeOpsMessage(error.message),
+          });
+        }
         console.error(
           JSON.stringify({
             message: "workflow_domain_error",
@@ -529,6 +575,14 @@ export default {
       }
 
       const errMsg = error instanceof Error ? error.message : String(error);
+      emitOps(ctx, request, {
+        app: OPS_APP,
+        kind: "error",
+        route: pathname,
+        errorName: error instanceof Error ? error.name : "Error",
+        message: sanitizeOpsMessage(errMsg),
+        stack: error instanceof Error ? error.stack : undefined,
+      });
       console.error(
         JSON.stringify({
           message: "unhandled_worker_error",
