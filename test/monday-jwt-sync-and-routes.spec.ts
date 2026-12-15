@@ -249,6 +249,18 @@ describe("Monday HS256 Web Crypto JWT, GraphQL Two-Way Sync & Marketplace Routes
     expect(createdBody.workflow.itemId).toBe("5501");
   });
 
+  it("serves the configured IndexNow key for GET and HEAD", async () => {
+    const key = env.INDEXNOW_KEY;
+    expect(key).toMatch(/^[a-f0-9]{32}$/);
+    const url = `https://clearapprove.test/${key}.txt`;
+    for (const method of ["GET", "HEAD"]) {
+      const response = await exports.default.fetch(url, { method });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Content-Type")).toBe("text/plain; charset=utf-8");
+      expect(await response.text()).toBe(method === "GET" ? key : "");
+    }
+  });
+
   it("serves all monday.com Marketplace routes (/, /item-view, /board-view, /pricing, /demo-video, /how-to-use, /privacy, /terms, /support, /llms.txt, /sitemap.xml, /robots.txt, manifest) with native billing compliance", async () => {
     const routes = [
       "/",
@@ -314,6 +326,12 @@ describe("Monday HS256 Web Crypto JWT, GraphQL Two-Way Sync & Marketplace Routes
     expect(sitemapRes.status).toBe(200);
     expect(sitemapRes.headers.get("Content-Type")).toContain("application/xml");
     const sitemapXml = await sitemapRes.text();
+    const locations = [...sitemapXml.matchAll(/<loc>(.*?)<\/loc>/g)].map((match) => match[1]);
+    expect(locations).toHaveLength(10);
+    for (const location of locations) {
+      expect(new URL(location).origin).toBe("https://clearapprove.pistacks.com");
+    }
+    expect(sitemapXml).not.toContain("preps.in");
     expect(sitemapXml).toContain("https://clearapprove.pistacks.com/pricing");
     expect(sitemapXml).toContain("https://clearapprove.pistacks.com/demo-video");
 

@@ -39,6 +39,7 @@
     }
   ],
   "vars": {
+    "INDEXNOW_KEY": "b6a5f17afa597c5df6d1c07f5b063228",
     "APP_NAME": "ClearApprove for monday.com",
     "APP_VERSION": "1.0.0",
     "MONDAY_API_URL": "https://api.monday.com/v2",

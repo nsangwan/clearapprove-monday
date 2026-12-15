@@ -104,6 +104,16 @@ const router = {
         if (pathname === "/support") {
           return htmlResponse(renderSupportPage());
         }
+        const indexNowKey = env.INDEXNOW_KEY || "b6a5f17afa597c5df6d1c07f5b063228";
+        if (pathname === `/${indexNowKey}.txt`) {
+          return new Response(indexNowKey, {
+            headers: {
+              "Content-Type": "text/plain; charset=utf-8",
+              "Cache-Control": "public, max-age=3600",
+              "X-Content-Type-Options": "nosniff",
+            },
+          });
+        }
         if (pathname === "/robots.txt") {
           return new Response(buildRobotsTxt(), {
             headers: {
