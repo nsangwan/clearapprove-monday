@@ -87,6 +87,7 @@ describe("Edge Cases, Security Validations, Assets & Error Contracts", () => {
     );
     expect(res.status).toBe(204);
     expect(res.headers.get("Access-Control-Allow-Methods")).toContain("POST");
+    expect(res.headers.get("Access-Control-Allow-Methods")).toContain("HEAD");
     expect(res.headers.get("Access-Control-Allow-Headers")).toContain("Authorization");
   });
 

@@ -36,7 +36,7 @@ const HTML_SECURITY_HEADERS: Record<string, string> = {
 
 const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, HEAD, POST, OPTIONS",
   "Access-Control-Allow-Headers":
     "Content-Type, Authorization, X-Monday-Account-Id, X-Monday-Board-Id, X-Monday-User-Id, X-Monday-User-Name, X-Monday-User-Role",
 };
@@ -64,7 +64,7 @@ function getBoardStub(env: Env, accountId: string, boardId: string) {
   return env.APPROVAL_BOARD_DO.getByName(doName);
 }
 
-export default {
+const router = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const startMs = Date.now();
     const url = new URL(request.url);
@@ -604,5 +604,16 @@ export default {
         500
       );
     }
+  },
+};
+
+export default {
+  async fetch(request, env, ctx) {
+    if (request.method !== "HEAD") {
+      return router.fetch(request, env, ctx);
+    }
+
+    const response = await router.fetch(new Request(request, { method: "GET" }), env, ctx);
+    return new Response(null, response);
   },
 } satisfies ExportedHandler<Env>;

@@ -16,6 +16,26 @@ import {
 const TEST_SIGNING_SECRET = "monday-signing-secret-unit-test-only-32chars";
 
 describe("Monday HS256 Web Crypto JWT, GraphQL Two-Way Sync & Marketplace Routes", () => {
+  it.each([
+    ["/", 200],
+    ["/llms.txt", 200],
+    ["/app.js", 200],
+    ["/api/v1/health", 200],
+    ["/unknown-endpoint", 404],
+  ] as const)("returns GET headers and no body for HEAD %s", async (path, status) => {
+    const url = `https://clearapprove.test${path}`;
+    const ctx = createExecutionContext();
+    const get = await worker.fetch(new Request(url), env, ctx);
+    const head = await worker.fetch(new Request(url, { method: "HEAD" }), env, ctx);
+    await waitOnExecutionContext(ctx);
+
+    expect(head.status).toBe(status);
+    expect(head.status).toBe(get.status);
+    expect([...head.headers]).toEqual([...get.headers]);
+    expect(head.body).toBeNull();
+    expect(await head.text()).toBe("");
+  });
+
   it("signs and verifies valid monday.com HS256 session JWTs (both Bearer and raw header formats)", async () => {
     const nowSec = Math.floor(Date.now() / 1000);
     const token = await signMondayJwtHs256(
