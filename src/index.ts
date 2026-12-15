@@ -203,6 +203,17 @@ export default {
       if (pathname.startsWith("/api/v1/")) {
         const session = await resolveRequestSession(request, env.MONDAY_SIGNING_SECRET);
 
+        const background = request.headers.get("X-ClearApprove-Background") === "1";
+        const recordRun = () => {
+          if (background) return;
+          emitOps(ctx, request, {
+            app: OPS_APP,
+            kind: "funnel",
+            stage: "real_run",
+            route: pathname,
+          });
+        };
+
         if (pathname === "/api/v1/board" && request.method === "GET") {
           const stub = getBoardStub(env, session.accountId, session.boardId);
           const snapshot = await stub.getBoardSnapshot(session.accountId, session.boardId);
@@ -256,6 +267,7 @@ export default {
               stages: body.stages,
             })
           );
+          recordRun();
           return jsonResponse({ workflow: wf }, 201);
         }
 
@@ -296,6 +308,7 @@ export default {
               isAdminOverride: body.isAdminOverride,
             })
           );
+          recordRun();
           return jsonResponse(outcome);
         }
 
@@ -320,16 +333,11 @@ export default {
               updatedAmountCents: body.updatedAmountCents,
             })
           );
+          recordRun();
           return jsonResponse({ workflow: wf });
         }
 
         if (pathname === "/api/v1/compile-rule" && request.method === "POST") {
-          emitOps(ctx, request, {
-            app: OPS_APP,
-            kind: "funnel",
-            stage: "real_run",
-            route: pathname,
-          });
           const body = (await request.json()) as {
             accountId?: string;
             boardId?: string;
@@ -353,7 +361,8 @@ export default {
               preferDeterministicOnly: body.preferDeterministicOnly,
             })
           );
-          if (!compiled.validationPassed) {
+          recordRun();
+          if (!background && !compiled.validationPassed) {
             emitOps(ctx, request, {
               app: OPS_APP,
               kind: "friction",
@@ -367,12 +376,6 @@ export default {
         }
 
         if (pathname === "/api/v1/verify-attachment" && request.method === "POST") {
-          emitOps(ctx, request, {
-            app: OPS_APP,
-            kind: "funnel",
-            stage: "real_run",
-            route: pathname,
-          });
           const body = (await request.json()) as {
             accountId?: string;
             boardId?: string;
@@ -434,7 +437,8 @@ export default {
               enforceHardAiQuotaOnQuestion: body.enforceHardAiQuotaOnQuestion,
             })
           );
-          if (verified.crossCheck.overallSeverity !== "matched") {
+          recordRun();
+          if (!background && verified.crossCheck.overallSeverity !== "matched") {
             const firstFinding =
               verified.crossCheck.findings.find((f) => f.code !== "ALL_CHECKS_MATCHED") ??
               verified.crossCheck.findings[0];

@@ -1,3 +1,5 @@
+import { presets, simulatePurchase } from "../shared/presets";
+import { trackConversion, trackUpgrade } from "../shared/conversion";
 import { MondaySdkBridge, type MondayIframeContext } from "./monday-bridge";
 import type {
   ApprovalItemWorkflow,
@@ -52,6 +54,19 @@ class ClearApproveClientApp {
     const root = document.getElementById("clearapprove-workspace");
     if (!root) return;
 
+    const send = (url: string, body: Blob) => navigator.sendBeacon(url, body);
+    root.querySelector('[data-upgrade-cta="post-approval-result"]')?.addEventListener("click", event => {
+      trackUpgrade(event, location.pathname, send);
+    });
+    for (const button of root.querySelectorAll<HTMLButtonElement>("[data-preset]")) {
+      const sample = presets.find(p => p.id === button.dataset.preset);
+      if (!sample) continue;
+      button.addEventListener("click", () => {
+        const result = simulatePurchase(sample);
+        this.showResult("Simulation · " + sample.label, result.title, result.detail + " AI extraction simulated.", sample.id);
+        trackConversion("sample_run", sample.id, location.pathname, send);
+      });
+    }
     this.setupTabs();
     this.setupDialogDrawer();
     this.mondayCtx = await this.bridge.initializeContext();
@@ -72,11 +87,25 @@ class ClearApproveClientApp {
     // Pre-run the 5-item Plain-English Rule Compiler dry-run on Board View so reviewers see live proof immediately
     const ruleTextarea = document.getElementById("rule-prompt-input") as HTMLTextAreaElement | null;
     if (ruleTextarea && ruleTextarea.value.trim()) {
-      await this.runRuleCompile(false);
+      await this.runRuleCompile(false, true);
     }
   }
 
-  private buildHeaders(): Record<string, string> {
+  private showResult(source: string, title: string, detail: string, preset?: string): void {
+    for (const button of document.querySelectorAll<HTMLButtonElement>("[data-preset]")) {
+      button.setAttribute("aria-pressed", String(button.dataset.preset === preset));
+    }
+    const panel = document.getElementById("approval-result")!;
+    document.getElementById("result-source")!.textContent = source;
+    document.getElementById("result-title")!.textContent = title;
+    document.getElementById("result-detail")!.textContent = detail;
+    panel.hidden = false;
+    const headerHeight = document.querySelector(".topbar")?.clientHeight ?? 0;
+    panel.style.scrollMarginBlockStart = (headerHeight + 12) + "px";
+    panel.scrollIntoView({ block: "nearest" });
+  }
+
+  private buildHeaders(background = false): Record<string, string> {
     const persona = PERSONAS[this.selectedRole] ?? PERSONAS["Finance Lead"];
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
@@ -86,6 +115,7 @@ class ClearApproveClientApp {
       "X-Monday-User-Name": persona.userName,
       "X-Monday-User-Role": persona.role,
     };
+    if (background) headers["X-ClearApprove-Background"] = "1";
     if (this.mondayCtx.sessionToken) {
       headers.Authorization = `Bearer ${this.mondayCtx.sessionToken}`;
     }
@@ -283,7 +313,7 @@ class ClearApproveClientApp {
     if (modeBadge) {
       modeBadge.textContent = this.mondayCtx.inMondayIframe
         ? `Connected to monday.com iframe (Board ${this.mondayCtx.boardId})`
-        : `Interactive Sandbox Mode (monday-sdk-js ready • Board ${this.mondayCtx.boardId})`;
+        : `Sandbox · Board ${this.mondayCtx.boardId}`;
     }
   }
 
@@ -505,7 +535,7 @@ class ClearApproveClientApp {
     try {
       const res = await fetch("/api/v1/verify-attachment", {
         method: "POST",
-        headers: this.buildHeaders(),
+        headers: this.buildHeaders(true),
         body: JSON.stringify({
           accountId: this.mondayCtx.accountId,
           boardId: this.mondayCtx.boardId,
@@ -561,13 +591,13 @@ class ClearApproveClientApp {
       }
 
       const msg = `Recorded ${decision.toUpperCase()} on item #${itemId}. Synced monday.com Status column to "${body.workflow?.mondayStatusLabel}" and sealed SHA-256 event ${body.auditEvent?.eventHash.slice(0, 14)}….`;
-      this.showStatusBanner(msg, "success");
       this.bridge.notifyMondayToast(msg, "success");
 
       if (fromDrawer) {
         const dialog = document.getElementById("attachment-preview-drawer") as HTMLDialogElement | null;
         dialog?.close();
       }
+      this.showResult("Approval receipt · Item #" + itemId, body.workflow?.mondayStatusLabel ?? decision, msg);
       await this.refreshBoard();
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
@@ -834,7 +864,7 @@ class ClearApproveClientApp {
     });
   }
 
-  private async runRuleCompile(saveRule: boolean): Promise<void> {
+  private async runRuleCompile(saveRule: boolean, background = false): Promise<void> {
     const textarea = document.getElementById("rule-prompt-input") as HTMLTextAreaElement | null;
     const proofTbody = document.getElementById("routing-proof-tbody");
     const astPre = document.getElementById("compiled-ast-pre");
@@ -847,7 +877,7 @@ class ClearApproveClientApp {
     try {
       const res = await fetch("/api/v1/compile-rule", {
         method: "POST",
-        headers: this.buildHeaders(),
+        headers: this.buildHeaders(background),
         body: JSON.stringify({
           accountId: this.mondayCtx.accountId,
           boardId: this.mondayCtx.boardId,

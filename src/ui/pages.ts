@@ -1,3 +1,4 @@
+import { presets } from "../shared/presets";
 import { CLIENT_BUNDLE_ETAG } from "./client-bundle.generated";
 import { renderDemoVideoBodyHtml, renderPricingBodyHtml, SUPPORT_EMAIL } from "./marketplace";
 
@@ -93,18 +94,19 @@ export function renderWorkspacePage(
   const heroIntro =
     mode === "overview"
       ? `
-    <section class="card" style="margin-block-end:1.15rem;background:linear-gradient(135deg,#ffffff 0%,#eef6ff 100%);">
-      <div class="card__header" style="margin-block-end:0.4rem;">
-        <div>
-          <span class="badge badge--approved">monday.com Marketplace Ready • Fixes All 3 Top Incumbent 1★ Failure Modes</span>
-          <h1 style="margin:0.45rem 0 0.25rem;font-size:1.35rem;letter-spacing:-0.02em;">
-            Approve SOWs, Vendor Invoices &amp; Creative Proofs Inside monday.com Without Blind Downloads or Audit Lockouts
-          </h1>
-          <p class="card__desc" style="max-inline-size:88ch;">
-            Inspect attached PDFs and artwork side-by-side, deterministically catch penny &amp; budget mismatches against monday.com columns, compile plain-English routing rules with a 5-item dry-run proof table, sync decisions two-way to Item Updates &amp; Status columns, and export SHA-256 tamper-evident audit trails forever — even on the Free plan.
-          </p>
-        </div>
-        <span class="badge badge--in_review" id="sdk-connection-status">Initializing monday-sdk-js bridge…</span>
+    <section class="card purchase-demo">
+      <div class="card__header">
+        <strong>Operations &amp; Finance</strong>
+        <span class="badge badge--in_review" id="sdk-connection-status">Connecting to monday.com…</span>
+      </div>
+      <h1>Route purchases and catch quote mismatches on monday.com</h1>
+      <p>ClearApprove verifies attachments with AI, routes requests through multiple approval levels using deterministic rules, and seals each decision in an immutable approval receipt on your board.</p>
+      <p><strong>Run a sample in one click.</strong> See the quote check and approval decision instantly. Your board stays unchanged.</p>
+      <div class="purchase-options">
+        ${presets.map(sample => `
+          <button type="button" data-preset="${sample.id}" aria-controls="approval-result" aria-pressed="false">
+            <strong>${sample.label}</strong><span>${sample.hint} →</span>
+          </button>`).join("")}
       </div>
     </section>`
       : `<div style="display:flex;justify-content:space-between;align-items:center;margin-block-end:0.75rem;flex-wrap:wrap;gap:0.5rem;">
@@ -119,6 +121,22 @@ export function renderWorkspacePage(
   const bodyHtml = `
     <div id="clearapprove-workspace">
       ${heroIntro}
+      <section id="approval-result" class="card approval-result" hidden aria-label="Approval result">
+        <div role="status">
+          <strong id="result-source"></strong>
+          <h2 id="result-title"></h2>
+          <p id="result-detail"></p>
+        </div>
+        <aside>
+          <h2>ClearApprove Pro</h2>
+          <ul>
+            <li>Multi-tier Finance, Legal &amp; Executive approval chains across unlimited monday.com boards</li>
+            <li>Included Cloudflare Workers AI attachment and quote mismatch checks with 0 monday AI credits required</li>
+            <li>Cryptographic SHA-256 audit trail and immutable approval certificates for SOC 2 and finance audits</li>
+          </ul>
+          <a class="btn btn--primary" href="/monday-pricing" data-upgrade-cta="post-approval-result">View Pro pricing on monday.com</a>
+        </aside>
+      </section>
 
       <div id="live-status-banner" class="callout callout--info" hidden></div>
 
