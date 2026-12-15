@@ -29,7 +29,7 @@ export { ApprovalBoardDO };
 const HTML_SECURITY_HEADERS: Record<string, string> = {
   "Content-Type": "text/html; charset=utf-8",
   "Content-Security-Policy":
-    "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' https://ops.preps.in; connect-src 'self' https://ops.preps.in https://api.monday.com; frame-src 'self' blob:; frame-ancestors 'self' https://*.monday.com https://monday.com;",
+    "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' https://ops.pistacks.com; connect-src 'self' https://ops.pistacks.com https://api.monday.com; frame-src 'self' blob:; frame-ancestors 'self' https://*.monday.com https://monday.com;",
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "strict-origin-when-cross-origin",
 };

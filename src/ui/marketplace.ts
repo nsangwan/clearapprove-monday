@@ -3,9 +3,9 @@
  * and Crawler/LLM Discovery Routes for ClearApprove (App ID 13051650).
  */
 
-export const CLEARAPPROVE_BASE_URL = "https://clearapprove.preps.in";
+export const CLEARAPPROVE_BASE_URL = "https://clearapprove.pistacks.com";
 export const CLEARAPPROVE_APP_ID = "13051650";
-export const SUPPORT_EMAIL = "hello@preps.in";
+export const SUPPORT_EMAIL = "hello@pistacks.com";
 
 export function renderPricingBodyHtml(): string {
   return `
@@ -265,7 +265,7 @@ export function renderDemoVideoBodyHtml(): string {
 
         <div class="demo-viewport" role="region" aria-label="Animated 3-step ClearApprove product walkthrough">
           <div class="demo-topbar">
-            <span><strong>ClearApprove Studio</strong> &bull; monday.com App ID ${CLEARAPPROVE_APP_ID} &bull; <code>clearapprove.preps.in</code></span>
+            <span><strong>ClearApprove Studio</strong> &bull; monday.com App ID ${CLEARAPPROVE_APP_ID} &bull; <code>clearapprove.pistacks.com</code></span>
             <span style="color:#34d399;font-weight:700;">0 monday.com AI Credits Required &bull; Zero eval()</span>
           </div>
           <div class="demo-progress-track"><div class="demo-progress-bar"></div></div>

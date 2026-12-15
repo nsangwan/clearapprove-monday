@@ -8,8 +8,9 @@ Ready-to-paste Developer Center & Marketplace WorkForm submission answers for **
 
 - **App Name:** `ClearApprove — Approvals, Inline File Preview & Audit Trail`
 - **monday.com App ID:** `13051650`
-- **Vendor / Publisher:** PiStack (`hello@preps.in`)
-- **Production Base URL:** `https://clearapprove.preps.in`
+- **Vendor / Publisher:** PiStack (`hello@pistacks.com`)
+- **Production Base URL:** `https://clearapprove.pistacks.com`
+- **Active review for app 13051650** — Keep the existing monday.com deployment URLs on `https://clearapprove.preps.in` during review. Both hosts serve the item and board views directly with HTTP 200. The URLs below use the canonical host.
 - **Monetization Model:** Native `monday.com` Marketplace Monetization (`Free: $0/mo ≤3 users`, `Team: $19/mo ≤15 users`, `Pro: $39/mo ≤50 users`, `Enterprise: $79/mo unlimited users`)
 
 ---
@@ -66,20 +67,20 @@ ClearApprove uses Cloudflare Workers AI (@cf/meta/llama-3.3-70b-instruct-fp8-fas
 
 ## 6. Required Marketplace & Compliance URLs
 
-- **Pricing URL (Native monday.com Monetization):** `https://clearapprove.preps.in/pricing`
-- **How to Use / Setup & Reviewer Verification Guide:** `https://clearapprove.preps.in/how-to-use`
-- **Shareable Zero-Login Reviewer Demo Video / Animated Walkthrough URL:** `https://clearapprove.preps.in/demo-video`
-- **Privacy Policy URL:** `https://clearapprove.preps.in/privacy`
-- **Terms of Service URL:** `https://clearapprove.preps.in/terms`
-- **Support URL:** `https://clearapprove.preps.in/support`
-- **Support Email:** `hello@preps.in`
-- **LLM & Crawler Discovery Endpoints:** `https://clearapprove.preps.in/llms.txt`, `https://clearapprove.preps.in/sitemap.xml`, `https://clearapprove.preps.in/robots.txt`
+- **Pricing URL (Native monday.com Monetization):** `https://clearapprove.pistacks.com/pricing`
+- **How to Use / Setup & Reviewer Verification Guide:** `https://clearapprove.pistacks.com/how-to-use`
+- **Shareable Zero-Login Reviewer Demo Video / Animated Walkthrough URL:** `https://clearapprove.pistacks.com/demo-video`
+- **Privacy Policy URL:** `https://clearapprove.pistacks.com/privacy`
+- **Terms of Service URL:** `https://clearapprove.pistacks.com/terms`
+- **Support URL:** `https://clearapprove.pistacks.com/support`
+- **Support Email:** `hello@pistacks.com`
+- **LLM & Crawler Discovery Endpoints:** `https://clearapprove.pistacks.com/llms.txt`, `https://clearapprove.pistacks.com/sitemap.xml`, `https://clearapprove.pistacks.com/robots.txt`
 
 ### Feature Deployment URLs (`Feature Details > 2. Deployment > External hosting` -> Promote to `Live`)
 
-- **Item View:** `https://clearapprove.preps.in/item-view` — Configure under Feature Details > 2. Deployment > External hosting and promote to Live.
-- **Board View:** `https://clearapprove.preps.in/board-view` — Configure under Feature Details > 2. Deployment > External hosting and promote to Live.
-- **Integration Webhook:** `https://clearapprove.preps.in/api/v1/webhooks/monday` — Handles monday challenge handshake + HS256 JWT verified item triggers.
+- **Item View:** `https://clearapprove.pistacks.com/item-view` — Configure under Feature Details > 2. Deployment > External hosting and promote to Live.
+- **Board View:** `https://clearapprove.pistacks.com/board-view` — Configure under Feature Details > 2. Deployment > External hosting and promote to Live.
+- **Integration Webhook:** `https://clearapprove.pistacks.com/api/v1/webhooks/monday` — Handles monday challenge handshake + HS256 JWT verified item triggers.
 
 ---
 

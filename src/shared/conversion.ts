@@ -4,7 +4,7 @@ export function trackConversion(
   route: string,
   send: (url: string, body: Blob) => boolean
 ) {
-  const endpoint = "https://ops.preps.in/v1/beacon";
+  const endpoint = "https://ops.pistacks.com/v1/beacon";
   const body = JSON.stringify({ app: "clearapprove-monday", kind: "funnel", route, stage, context });
   try {
     if (send(endpoint, new Blob([body], { type: "application/json" }))) return;

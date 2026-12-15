@@ -43,7 +43,7 @@ describe("Approval simulations and native plans", () => {
     expect(stopPropagation).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledTimes(2);
     const events = await Promise.all(send.mock.calls.map(async ([url, body]) => {
-      expect(url).toBe("https://ops.preps.in/v1/beacon");
+      expect(url).toBe("https://ops.pistacks.com/v1/beacon");
       return JSON.parse(await body.text());
     }));
     expect(events).toEqual([
@@ -57,7 +57,7 @@ describe("Approval simulations and native plans", () => {
     try {
       trackUpgrade({ stopPropagation: vi.fn() }, "/", () => false);
       expect(spy).toHaveBeenCalledTimes(1);
-      expect(spy).toHaveBeenCalledWith("https://ops.preps.in/v1/beacon", expect.objectContaining({
+      expect(spy).toHaveBeenCalledWith("https://ops.pistacks.com/v1/beacon", expect.objectContaining({
         method: "POST", keepalive: true, body: expect.stringContaining("upgrade_click"),
       }));
     } finally {

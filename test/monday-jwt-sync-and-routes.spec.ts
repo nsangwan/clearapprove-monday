@@ -263,14 +263,21 @@ describe("Monday HS256 Web Crypto JWT, GraphQL Two-Way Sync & Marketplace Routes
       "/support",
     ];
 
-    for (const route of routes) {
-      const res = await exports.default.fetch(`https://clearapprove.test${route}`);
-      expect(res.status).toBe(200);
-      expect(res.headers.get("Content-Security-Policy")).toContain(
-        "frame-ancestors 'self' https://*.monday.com https://monday.com"
-      );
-      const html = await res.text();
-      expect(html).toContain("ClearApprove for monday.com");
+    for (const host of ["clearapprove.pistacks.com", "clearapprove.preps.in"]) {
+      for (const route of routes) {
+        const res = await exports.default.fetch(`https://${host}${route}?review=1`, {
+          redirect: "manual",
+        });
+        expect(res.status).toBe(200);
+        expect(res.headers.has("Location")).toBe(false);
+        expect(res.headers.get("Content-Security-Policy")).toContain(
+          "frame-ancestors 'self' https://*.monday.com https://monday.com"
+        );
+        const html = await res.text();
+        expect(html).toContain("ClearApprove for monday.com");
+        const canonical = route === "/monday-pricing" ? "/pricing" : route;
+        expect(html).toContain(`rel="canonical" href="https://clearapprove.pistacks.com${canonical}"`);
+      }
     }
 
     const pricingHtml = await (
@@ -290,7 +297,7 @@ describe("Monday HS256 Web Crypto JWT, GraphQL Two-Way Sync & Marketplace Routes
     const howToHtml = await (
       await exports.default.fetch("https://clearapprove.test/how-to-use")
     ).text();
-    expect(howToHtml).toContain("hello@preps.in");
+    expect(howToHtml).toContain("hello@pistacks.com");
 
     const demoHtml = await (
       await exports.default.fetch("https://clearapprove.test/demo-video")
@@ -307,12 +314,12 @@ describe("Monday HS256 Web Crypto JWT, GraphQL Two-Way Sync & Marketplace Routes
     expect(sitemapRes.status).toBe(200);
     expect(sitemapRes.headers.get("Content-Type")).toContain("application/xml");
     const sitemapXml = await sitemapRes.text();
-    expect(sitemapXml).toContain("https://clearapprove.preps.in/pricing");
-    expect(sitemapXml).toContain("https://clearapprove.preps.in/demo-video");
+    expect(sitemapXml).toContain("https://clearapprove.pistacks.com/pricing");
+    expect(sitemapXml).toContain("https://clearapprove.pistacks.com/demo-video");
 
     const robotsRes = await exports.default.fetch("https://clearapprove.test/robots.txt");
     expect(robotsRes.status).toBe(200);
-    expect(await robotsRes.text()).toContain("Sitemap: https://clearapprove.preps.in/sitemap.xml");
+    expect(await robotsRes.text()).toContain("Sitemap: https://clearapprove.pistacks.com/sitemap.xml");
 
     const manifestRes = await exports.default.fetch(
       "https://clearapprove.test/monday-app-manifest.json"
@@ -375,13 +382,13 @@ describe("Monday HS256 Web Crypto JWT, GraphQL Two-Way Sync & Marketplace Routes
     expect(csvRes.headers.get("X-ClearApprove-Chain-Valid")).toBe("true");
   });
 
-  it("allows https://ops.preps.in in CSP, embeds /beacon.js, and emits funnel & verifier_fail telemetry", async () => {
+  it("allows https://ops.pistacks.com in CSP, embeds /beacon.js, and emits funnel & verifier_fail telemetry", async () => {
     const pageRes = await exports.default.fetch("https://clearapprove.test/board-view");
     const csp = pageRes.headers.get("Content-Security-Policy") ?? "";
-    expect(csp).toContain("script-src 'self' https://ops.preps.in");
-    expect(csp).toContain("connect-src 'self' https://ops.preps.in");
+    expect(csp).toContain("script-src 'self' https://ops.pistacks.com");
+    expect(csp).toContain("connect-src 'self' https://ops.pistacks.com");
     const pageHtml = await pageRes.text();
-    expect(pageHtml).toContain('src="https://ops.preps.in/beacon.js" data-app="clearapprove-monday"');
+    expect(pageHtml).toContain('src="https://ops.pistacks.com/beacon.js" data-app="clearapprove-monday"');
 
     const bundleRes = await exports.default.fetch("https://clearapprove.test/app.js");
     expect(await bundleRes.text()).toContain("data-ops-report");
@@ -391,7 +398,7 @@ describe("Monday HS256 Web Crypto JWT, GraphQL Two-Way Sync & Marketplace Routes
     const origFetch = globalThis.fetch;
     const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (urlStr === "https://ops.preps.in/v1/ingest") {
+      if (urlStr === "https://ops.pistacks.com/v1/ingest") {
         captured.push(JSON.parse(String(init?.body ?? "{}")));
         return new Response(JSON.stringify({ ok: true }), { status: 200 });
       }
@@ -405,7 +412,7 @@ describe("Monday HS256 Web Crypto JWT, GraphQL Two-Way Sync & Marketplace Routes
     try {
       const ctx = createExecutionContext();
       const res = await worker.fetch(
-        new Request("https://clearapprove.preps.in/api/v1/verify-attachment", {
+        new Request("https://clearapprove.pistacks.com/api/v1/verify-attachment", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",

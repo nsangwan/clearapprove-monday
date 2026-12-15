@@ -1,6 +1,6 @@
 import { presets } from "../shared/presets";
 import { CLIENT_BUNDLE_ETAG } from "./client-bundle.generated";
-import { renderDemoVideoBodyHtml, renderPricingBodyHtml, SUPPORT_EMAIL } from "./marketplace";
+import { CLEARAPPROVE_BASE_URL, renderDemoVideoBodyHtml, renderPricingBodyHtml, SUPPORT_EMAIL } from "./marketplace";
 
 export type ActiveRouteKey =
   | "overview"
@@ -32,6 +32,7 @@ function renderDocumentShell(params: {
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtml(params.title)}</title>
   <meta name="description" content="${escapeHtml(params.description)}" />
+  <link rel="canonical" href="${CLEARAPPROVE_BASE_URL}/${params.activeRoute === "overview" ? "" : params.activeRoute}" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -65,6 +66,7 @@ function renderDocumentShell(params: {
   <footer class="footer-bar">
     <span>ClearApprove for monday.com v1.0.0 • Powered by Cloudflare Workers, SQLite Durable Objects &amp; Deterministic Rule ASTs</span>
     <span>
+      <a href="https://pistacks.com">PiStack</a> •
       <a href="/pricing">Native monday Pricing</a> •
       <a href="/demo-video">3-Step Demo Video</a> •
       <a href="/monday-app-manifest.json">Inspect monday-app-manifest.json</a> •
@@ -79,7 +81,7 @@ function renderDocumentShell(params: {
       ? `<script src="/app.js?v=${encodeURIComponent(CLIENT_BUNDLE_ETAG)}" defer></script>`
       : ""
   }
-  <script defer src="https://ops.preps.in/beacon.js" data-app="clearapprove-monday"></script>
+  <script defer src="https://ops.pistacks.com/beacon.js" data-app="clearapprove-monday"></script>
 </body>
 </html>`;
 }

@@ -9,14 +9,14 @@
     "developer": {
       "name": "PiStack (ClearApprove Systems)",
       "monday_app_id": "13051650",
-      "website_url": "https://clearapprove.preps.in",
-      "pricing_url": "https://clearapprove.preps.in/pricing",
-      "demo_video_url": "https://clearapprove.preps.in/demo-video",
-      "privacy_policy_url": "https://clearapprove.preps.in/privacy",
-      "terms_of_service_url": "https://clearapprove.preps.in/terms",
-      "how_to_use_url": "https://clearapprove.preps.in/how-to-use",
-      "support_url": "https://clearapprove.preps.in/support",
-      "support_email": "hello@preps.in"
+      "website_url": "https://clearapprove.pistacks.com",
+      "pricing_url": "https://clearapprove.pistacks.com/pricing",
+      "demo_video_url": "https://clearapprove.pistacks.com/demo-video",
+      "privacy_policy_url": "https://clearapprove.pistacks.com/privacy",
+      "terms_of_service_url": "https://clearapprove.pistacks.com/terms",
+      "how_to_use_url": "https://clearapprove.pistacks.com/how-to-use",
+      "support_url": "https://clearapprove.pistacks.com/support",
+      "support_email": "hello@pistacks.com"
     }
   },
   "oauth": {
@@ -34,21 +34,21 @@
       "type": "AppFeatureItemView",
       "name": "ClearApprove Item Approval & Inline Document Verifier",
       "slug": "clearapprove-item-view",
-      "url": "https://clearapprove.preps.in/item-view",
+      "url": "https://clearapprove.pistacks.com/item-view",
       "description": "Inspect attached SOWs, invoices, and creative proofs inline side-by-side, verify amounts deterministically against board columns, record multi-stage approvals, and sync status columns + item updates automatically."
     },
     {
       "type": "AppFeatureBoardView",
       "name": "ClearApprove Board Queue, Rule Compiler & Audit Ledger",
       "slug": "clearapprove-board-view",
-      "url": "https://clearapprove.preps.in/board-view",
+      "url": "https://clearapprove.pistacks.com/board-view",
       "description": "Manage board-wide sequential and parallel approval queues, compile plain-English routing policies with a 5-item dry-run proof table, configure SLA reminder escalations, and export tamper-evident SHA-256 audit trails with zero historical data lockouts."
     },
     {
       "type": "AppFeatureIntegrationWebhook",
       "name": "ClearApprove Two-Way Status & Column Trigger Webhook",
       "slug": "clearapprove-integration-webhook",
-      "webhook_url": "https://clearapprove.preps.in/api/v1/webhooks/monday",
+      "webhook_url": "https://clearapprove.pistacks.com/api/v1/webhooks/monday",
       "supported_events": [
         "change_column_value",
         "create_item",
