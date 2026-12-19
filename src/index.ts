@@ -1,7 +1,14 @@
 import manifestJson from "../monday-app-manifest.json";
 import { ApprovalBoardDO } from "./do/ApprovalBoardDO";
 import type { BoardColumnsForVerification } from "./ai/verify-attachment";
+import {
+  handleMcpGetDiscovery,
+  handleMcpManifestResponse,
+  handleMcpPostJsonRpc,
+  handleMcpServerCardResponse,
+} from "./mcp";
 import { MondayJwtError, resolveRequestSession } from "./monday/jwt";
+import { resolveCheckoutConfig } from "./polar";
 import { ApprovalWorkflowError, unwrapDoRpc } from "./shared/rpc";
 import type {
   ApprovalItemWorkflow,
@@ -38,7 +45,7 @@ const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, HEAD, POST, OPTIONS",
   "Access-Control-Allow-Headers":
-    "Content-Type, Authorization, X-Monday-Account-Id, X-Monday-Board-Id, X-Monday-User-Id, X-Monday-User-Name, X-Monday-User-Role",
+    "Content-Type, Accept, Authorization, Mcp-Session-Id, X-Monday-Account-Id, X-Monday-Board-Id, X-Monday-User-Id, X-Monday-User-Name, X-Monday-User-Role",
 };
 
 function htmlResponse(html: string, status = 200): Response {
@@ -133,13 +140,22 @@ const router = {
           });
         }
         if (pathname === "/llms.txt") {
-          return new Response(buildLlmsTxt(), {
+          return new Response(buildLlmsTxt(resolveCheckoutConfig(env).checkout), {
             headers: {
               "Content-Type": "text/plain; charset=utf-8",
               "Cache-Control": "public, max-age=3600",
               "X-Content-Type-Options": "nosniff",
             },
           });
+        }
+        if (pathname === "/.well-known/mcp/server-card.json") {
+          return handleMcpServerCardResponse(env);
+        }
+        if (pathname === "/.well-known/mcp.json" || pathname === "/mcp.json") {
+          return handleMcpManifestResponse();
+        }
+        if (pathname === "/mcp") {
+          return handleMcpGetDiscovery();
         }
         if (pathname === "/styles.css") {
           return new Response(APP_STYLES_CSS, {
@@ -172,6 +188,16 @@ const router = {
             jwtVerificationConfigured: Boolean(env.MONDAY_SIGNING_SECRET),
           });
         }
+        if (pathname === "/api/v1/config") {
+          return jsonResponse(resolveCheckoutConfig(env), 200, {
+            "Cache-Control": "no-store",
+          });
+        }
+      }
+
+      // --- Public Stateless Streamable HTTP MCP Endpoint (Zero monday.com JWT Auth) ---
+      if (pathname === "/mcp" && request.method === "POST") {
+        return await handleMcpPostJsonRpc(request, ctx, env);
       }
 
       // --- monday.com Integration Webhook Endpoint (handles challenge handshake + item events) ---

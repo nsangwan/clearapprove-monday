@@ -1,0 +1,487 @@
+import { env } from "cloudflare:workers";
+import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+import { describe, expect, it, vi } from "vitest";
+import worker from "../src/index";
+import {
+  DEFAULT_POLAR_ENTERPRISE_CHECKOUT_URL,
+  DEFAULT_POLAR_PRO_CHECKOUT_URL,
+  WISE_B2B_INVOICE_URL,
+  resolveCheckoutConfig,
+  validatePolarCheckoutUrl,
+} from "../src/polar";
+
+const TEST_SIGNING_SECRET = "monday-signing-secret-mcp-test-32chars";
+const SPEC_POLICY_PROMPT =
+  "If Amount > 10000 or Vendor Tier is New, require Finance Lead then VP Legal; if under 1000 and Department is Engineering, auto-approve";
+
+function envWithMondaySecret(): Env {
+  return {
+    ...env,
+    MONDAY_SIGNING_SECRET: TEST_SIGNING_SECRET,
+  };
+}
+
+async function callWorker(
+  request: Request<unknown, IncomingRequestCfProperties>,
+  customEnv: Env = env
+): Promise<Response> {
+  const ctx = createExecutionContext();
+  const res = await worker.fetch(request, customEnv, ctx);
+  await waitOnExecutionContext(ctx);
+  return res;
+}
+
+describe("Polar Checkout Config, MCP Discovery & Stateless POST /mcp", () => {
+  it("serves GET and HEAD /.well-known/mcp/server-card.json publicly with required headers and zero Set-Cookie", async () => {
+    const securedEnv = envWithMondaySecret();
+    const url = "https://clearapprove.pistacks.com/.well-known/mcp/server-card.json";
+
+    const getRes = await callWorker(new Request(url, { method: "GET" }), securedEnv);
+    const headRes = await callWorker(new Request(url, { method: "HEAD" }), securedEnv);
+
+    expect(getRes.status).toBe(200);
+    expect(getRes.headers.get("content-type")).toBe("application/json; charset=utf-8");
+    expect(getRes.headers.get("cache-control")).toBe("public, max-age=300");
+    expect(getRes.headers.get("access-control-allow-origin")).toBe("*");
+    expect(getRes.headers.get("set-cookie")).toBeNull();
+
+    expect(headRes.status).toBe(200);
+    expect([...headRes.headers]).toEqual([...getRes.headers]);
+    expect(headRes.body).toBeNull();
+    expect(await headRes.text()).toBe("");
+
+    const card = (await getRes.json()) as {
+      mcpEndpoint: string;
+      authentication: { type: string };
+      pricing: {
+        proCheckoutUrl: string;
+        enterpriseCheckoutUrl: string;
+        wiseB2bInvoiceUrl: string;
+      };
+      tools: Array<{ name: string }>;
+    };
+
+    expect(card.mcpEndpoint).toBe("https://clearapprove.pistacks.com/mcp");
+    expect(card.authentication.type).toBe("none");
+    expect(card.pricing.proCheckoutUrl).toBe(DEFAULT_POLAR_PRO_CHECKOUT_URL);
+    expect(card.pricing.enterpriseCheckoutUrl).toBe(DEFAULT_POLAR_ENTERPRISE_CHECKOUT_URL);
+    expect(card.pricing.wiseB2bInvoiceUrl).toBe(WISE_B2B_INVOICE_URL);
+    expect(card.tools.map((t) => t.name)).toEqual([
+      "compile_approval_rule",
+      "evaluate_approval_routing",
+    ]);
+  });
+
+  it("serves GET and HEAD /llms.txt documenting POST /mcp, server-card, Polar checkout, and Wise B2B", async () => {
+    const url = "https://clearapprove.pistacks.com/llms.txt";
+    const getRes = await callWorker(new Request(url, { method: "GET" }));
+    const headRes = await callWorker(new Request(url, { method: "HEAD" }));
+
+    expect(getRes.status).toBe(200);
+    expect(headRes.status).toBe(200);
+    expect([...headRes.headers]).toEqual([...getRes.headers]);
+    expect(headRes.body).toBeNull();
+
+    const text = await getRes.text();
+    expect(text).toContain("POST https://clearapprove.pistacks.com/mcp");
+    expect(text).toContain("https://clearapprove.pistacks.com/.well-known/mcp/server-card.json");
+    expect(text).toContain(DEFAULT_POLAR_PRO_CHECKOUT_URL);
+    expect(text).toContain(DEFAULT_POLAR_ENTERPRISE_CHECKOUT_URL);
+    expect(text).toContain(WISE_B2B_INVOICE_URL);
+    expect(text).toContain("$19/mo");
+    expect(text).toContain("$79/mo");
+  });
+
+  it("serves public GET /api/v1/config with live Polar checkout URLs even when MONDAY_SIGNING_SECRET is set", async () => {
+    const securedEnv = envWithMondaySecret();
+
+    // /api/v1/config must be publicly accessible (200), not 401
+    const configRes = await callWorker(
+      new Request("https://clearapprove.pistacks.com/api/v1/config"),
+      securedEnv
+    );
+    expect(configRes.status).toBe(200);
+    expect(configRes.headers.get("cache-control")).toBe("no-store");
+    expect(configRes.headers.get("access-control-allow-origin")).toBe("*");
+    expect(configRes.headers.get("set-cookie")).toBeNull();
+
+    const configBody = (await configRes.json()) as ReturnType<typeof resolveCheckoutConfig>;
+    expect(configBody.checkout.pro).toBe(DEFAULT_POLAR_PRO_CHECKOUT_URL);
+    expect(configBody.checkout.enterprise).toBe(DEFAULT_POLAR_ENTERPRISE_CHECKOUT_URL);
+    expect(configBody.checkout.wiseB2b).toBe(WISE_B2B_INVOICE_URL);
+    expect(configBody.plans.pro.priceUsdMonthly).toBe(19);
+    expect(configBody.plans.enterprise.priceUsdMonthly).toBe(79);
+    expect(configBody.currencies).toEqual(["USD", "EUR", "GBP", "CAD"]);
+
+    // Protected monday.com routes still enforce HS256 JWT auth (401)
+    const boardRes = await callWorker(
+      new Request("https://clearapprove.pistacks.com/api/v1/board"),
+      securedEnv
+    );
+    expect(boardRes.status).toBe(401);
+  });
+
+  it("validates Polar checkout URL overrides strictly and fails closed on unsafe hosts", () => {
+    expect(validatePolarCheckoutUrl(DEFAULT_POLAR_PRO_CHECKOUT_URL)).toBe(
+      DEFAULT_POLAR_PRO_CHECKOUT_URL
+    );
+    expect(validatePolarCheckoutUrl("https://sandbox.polar.sh/polar_cl_test123")).toBe(
+      "https://sandbox.polar.sh/polar_cl_test123"
+    );
+    expect(validatePolarCheckoutUrl("http://buy.polar.sh/polar_cl_insecure")).toBeNull();
+    expect(validatePolarCheckoutUrl("https://evil.example.com/polar_cl_phish")).toBeNull();
+    expect(validatePolarCheckoutUrl("https://user:pass@buy.polar.sh/polar_cl_creds")).toBeNull();
+    expect(validatePolarCheckoutUrl("https://buy.polar.sh/")).toBeNull();
+
+    const failedClosed = resolveCheckoutConfig({
+      POLAR_CHECKOUT_PRO_URL: "https://evil.example.com/nope",
+      POLAR_CHECKOUT_ENTERPRISE_URL: "http://buy.polar.sh/nope",
+    });
+    expect(failedClosed.checkout.pro).toBeNull();
+    expect(failedClosed.checkout.enterprise).toBeNull();
+  });
+
+  it("handles POST /mcp initialize, notifications/initialized, ping, and tools/list publicly without monday.com JWT", async () => {
+    const securedEnv = envWithMondaySecret();
+    const mcpUrl = "https://clearapprove.pistacks.com/mcp";
+
+    const initRes = await callWorker(
+      new Request(mcpUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
+      }),
+      securedEnv
+    );
+    expect(initRes.status).toBe(200);
+    expect(initRes.headers.get("set-cookie")).toBeNull();
+    const initJson = (await initRes.json()) as {
+      result: { protocolVersion: string; serverInfo: { name: string } };
+    };
+    expect(initJson.result.protocolVersion).toBe("2025-03-26");
+    expect(initJson.result.serverInfo.name).toBe("clearapprove-monday");
+
+    const notifRes = await callWorker(
+      new Request(mcpUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+      }),
+      securedEnv
+    );
+    expect(notifRes.status).toBe(202);
+
+    const pingRes = await callWorker(
+      new Request(mcpUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "ping" }),
+      }),
+      securedEnv
+    );
+    expect(pingRes.status).toBe(200);
+    expect(await pingRes.json()).toEqual({ jsonrpc: "2.0", id: 2, result: {} });
+
+    const listRes = await callWorker(
+      new Request(mcpUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/list" }),
+      }),
+      securedEnv
+    );
+    expect(listRes.status).toBe(200);
+    const listJson = (await listRes.json()) as { result: { tools: Array<{ name: string }> } };
+    expect(listJson.result.tools.map((t) => t.name)).toEqual([
+      "compile_approval_rule",
+      "evaluate_approval_routing",
+    ]);
+  });
+
+  it("executes compile_approval_rule and evaluate_approval_routing via real AST compiler/evaluator with upgrade metadata", async () => {
+    const securedEnv = envWithMondaySecret();
+    const mcpUrl = "https://clearapprove.pistacks.com/mcp";
+
+    // 1. compile_approval_rule
+    const compileRes = await callWorker(
+      new Request(mcpUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 10,
+          method: "tools/call",
+          params: {
+            name: "compile_approval_rule",
+            arguments: { prompt: SPEC_POLICY_PROMPT },
+          },
+        }),
+      }),
+      securedEnv
+    );
+    expect(compileRes.status).toBe(200);
+    const compileJson = (await compileRes.json()) as {
+      result: {
+        structuredContent: {
+          ast: { version: string; branches: unknown[] };
+          validationPassed: boolean;
+          evalFree: boolean;
+          proofTable: Array<{ itemId: string; afterBranchId: string; afterMode: string }>;
+          upgrade: {
+            pro: { checkoutUrl: string; priceUsdMonthly: number };
+            enterprise: { checkoutUrl: string; priceUsdMonthly: number };
+            wiseB2b: { invoiceUrl: string };
+          };
+        };
+        _meta: {
+          upgrade: {
+            pro: { checkoutUrl: string };
+            enterprise: { checkoutUrl: string };
+            wiseB2b: { invoiceUrl: string };
+          };
+        };
+      };
+    };
+
+    const compiled = compileJson.result.structuredContent;
+    expect(compiled.validationPassed).toBe(true);
+    expect(compiled.evalFree).toBe(true);
+    expect(compiled.ast.version).toBe("1.0");
+    expect(compiled.ast.branches).toHaveLength(2);
+    expect(compiled.proofTable).toHaveLength(5);
+    expect(compiled.proofTable.find((r) => r.itemId === "1003")?.afterMode).toBe("auto_approve");
+    expect(compiled.upgrade.pro.checkoutUrl).toBe(DEFAULT_POLAR_PRO_CHECKOUT_URL);
+    expect(compiled.upgrade.pro.priceUsdMonthly).toBe(19);
+    expect(compiled.upgrade.enterprise.checkoutUrl).toBe(DEFAULT_POLAR_ENTERPRISE_CHECKOUT_URL);
+    expect(compiled.upgrade.enterprise.priceUsdMonthly).toBe(79);
+    expect(compiled.upgrade.wiseB2b.invoiceUrl).toBe(WISE_B2B_INVOICE_URL);
+    expect(compileJson.result._meta.upgrade.pro.checkoutUrl).toBe(DEFAULT_POLAR_PRO_CHECKOUT_URL);
+
+    // 2. evaluate_approval_routing using the compiled AST on a single item
+    const evalRes = await callWorker(
+      new Request(mcpUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 11,
+          method: "tools/call",
+          params: {
+            name: "evaluate_approval_routing",
+            arguments: {
+              ast: compiled.ast,
+              item: {
+                itemId: "2001",
+                itemName: "Q2 SOC 2 Audit",
+                amount: 14500,
+                department: "Security",
+                vendorTier: "New",
+              },
+            },
+          },
+        }),
+      }),
+      securedEnv
+    );
+    expect(evalRes.status).toBe(200);
+    const evalJson = (await evalRes.json()) as {
+      result: {
+        structuredContent: {
+          ruleSource: string;
+          matchedBranchId: string;
+          stagesSummary: string;
+          upgrade: { pro: { checkoutUrl: string }; enterprise: { checkoutUrl: string } };
+        };
+      };
+    };
+    expect(evalJson.result.structuredContent.ruleSource).toBe("provided_ast");
+    expect(evalJson.result.structuredContent.matchedBranchId).toBe("branch-1");
+    expect(evalJson.result.structuredContent.stagesSummary).toBe(
+      "Finance Lead (Seq) → VP Legal (Seq)"
+    );
+    expect(evalJson.result.structuredContent.upgrade.pro.checkoutUrl).toBe(
+      DEFAULT_POLAR_PRO_CHECKOUT_URL
+    );
+    expect(evalJson.result.structuredContent.upgrade.enterprise.checkoutUrl).toBe(
+      DEFAULT_POLAR_ENTERPRISE_CHECKOUT_URL
+    );
+  });
+
+  it("returns -32700 with repairHint and live upgrade URLs on malformed JSON", async () => {
+    const res = await callWorker(
+      new Request("https://clearapprove.pistacks.com/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{not-valid-json",
+      })
+    );
+    expect(res.status).toBe(400);
+    const json = (await res.json()) as {
+      error: {
+        code: number;
+        data: {
+          repairHint: { rule: string; examplePayload: Record<string, unknown> };
+          upgrade: {
+            pro: { checkoutUrl: string };
+            enterprise: { checkoutUrl: string };
+            wiseB2b: { invoiceUrl: string };
+          };
+        };
+      };
+    };
+    expect(json.error.code).toBe(-32700);
+    expect(json.error.data.repairHint.rule).toBe("MCP_PARSE_ERROR");
+    expect(json.error.data.repairHint.examplePayload).toBeTruthy();
+    expect(json.error.data.upgrade.pro.checkoutUrl).toBe(DEFAULT_POLAR_PRO_CHECKOUT_URL);
+    expect(json.error.data.upgrade.enterprise.checkoutUrl).toBe(
+      DEFAULT_POLAR_ENTERPRISE_CHECKOUT_URL
+    );
+    expect(json.error.data.upgrade.wiseB2b.invoiceUrl).toBe(WISE_B2B_INVOICE_URL);
+  });
+
+  it("returns -32602 with repairHint and live upgrade URLs on missing args or invalid RuleSetAST", async () => {
+    const mcpUrl = "https://clearapprove.pistacks.com/mcp";
+
+    // Missing prompt on compile_approval_rule
+    const missingPromptRes = await callWorker(
+      new Request(mcpUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 20,
+          method: "tools/call",
+          params: { name: "compile_approval_rule", arguments: {} },
+        }),
+      })
+    );
+    expect(missingPromptRes.status).toBe(200);
+    const missingJson = (await missingPromptRes.json()) as {
+      error: {
+        code: number;
+        data: {
+          repairHint: { rule: string; examplePayload: Record<string, unknown> };
+          upgrade: {
+            pro: { checkoutUrl: string };
+            enterprise: { checkoutUrl: string };
+            wiseB2b: { invoiceUrl: string };
+          };
+        };
+      };
+    };
+    expect(missingJson.error.code).toBe(-32602);
+    expect(missingJson.error.data.repairHint.rule).toBe("MCP_INVALID_PROMPT");
+    expect(missingJson.error.data.repairHint.examplePayload).toBeTruthy();
+    expect(missingJson.error.data.upgrade.pro.checkoutUrl).toBe(DEFAULT_POLAR_PRO_CHECKOUT_URL);
+    expect(missingJson.error.data.upgrade.enterprise.checkoutUrl).toBe(
+      DEFAULT_POLAR_ENTERPRISE_CHECKOUT_URL
+    );
+    expect(missingJson.error.data.upgrade.wiseB2b.invoiceUrl).toBe(WISE_B2B_INVOICE_URL);
+
+    // Invalid AST with disallowed field on evaluate_approval_routing
+    const badAstRes = await callWorker(
+      new Request(mcpUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 21,
+          method: "tools/call",
+          params: {
+            name: "evaluate_approval_routing",
+            arguments: {
+              ast: {
+                version: "1.0",
+                name: "Bad",
+                sourcePrompt: "test",
+                branches: [
+                  {
+                    id: "b1",
+                    label: "bad",
+                    condition: { kind: "predicate", field: "__proto__", operator: "==", value: "x" },
+                    outcome: {
+                      mode: "auto_approve",
+                      stages: [],
+                      targetStatusOnApprove: "Approved",
+                      reason: "bad",
+                    },
+                  },
+                ],
+                defaultOutcome: {
+                  mode: "auto_approve",
+                  stages: [],
+                  targetStatusOnApprove: "Approved",
+                  reason: "bad",
+                },
+              },
+              item: {
+                itemId: "1",
+                itemName: "Test",
+                amount: 100,
+                department: "Engineering",
+                vendorTier: "Existing",
+              },
+            },
+          },
+        }),
+      })
+    );
+    const badAstJson = (await badAstRes.json()) as {
+      error: {
+        code: number;
+        data: {
+          validationErrors: string[];
+          repairHint: { rule: string };
+          upgrade: { pro: { checkoutUrl: string } };
+        };
+      };
+    };
+    expect(badAstJson.error.code).toBe(-32602);
+    expect(badAstJson.error.data.repairHint.rule).toBe("MCP_INVALID_RULE_AST");
+    expect(badAstJson.error.data.validationErrors.length).toBeGreaterThan(0);
+    expect(badAstJson.error.data.upgrade.pro.checkoutUrl).toBe(DEFAULT_POLAR_PRO_CHECKOUT_URL);
+  });
+
+  it("emits non-blocking zero-PII mcp_call telemetry to ops.pistacks.com via ctx.waitUntil", async () => {
+    const captured: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "https://ops.pistacks.com/v1/ingest" && typeof init?.body === "string") {
+        captured.push({ url, body: JSON.parse(init.body) as Record<string, unknown> });
+      }
+      return new Response("ok", { status: 200 });
+    });
+
+    try {
+      const res = await callWorker(
+        new Request("https://clearapprove.pistacks.com/mcp", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-ops-telemetry-test": "1",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 30,
+            method: "tools/call",
+            params: {
+              name: "compile_approval_rule",
+              arguments: { prompt: SPEC_POLICY_PROMPT },
+            },
+          }),
+        })
+      );
+      expect(res.status).toBe(200);
+      expect(captured).toHaveLength(1);
+      expect(captured[0].body).toMatchObject({
+        app: "clearapprove-monday",
+        kind: "funnel",
+        stage: "mcp_call",
+        route: "/mcp",
+        context: "tool:compile_approval_rule",
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+});

@@ -1,0 +1,1050 @@
+import { compileRuleDeterministically } from "./ai/compile-rule";
+import { OPS_APP, emitOps } from "./opsTelemetry";
+import {
+  BILLING_CURRENCIES,
+  buildUpgradeMetadata,
+  resolveCheckoutConfig,
+  type PolarEnvBindings,
+} from "./polar";
+import { dryRunRuleAST, evaluateRuleAST, summarizeStages, validateRuleAST } from "./rules/ast";
+import { buildSeedWorkflows, workflowsToSampleBoardItems } from "./shared/seed-data";
+import type { RuleSetAST, SampleBoardItem } from "./shared/types";
+import { CLEARAPPROVE_APP_ID, CLEARAPPROVE_BASE_URL, SUPPORT_EMAIL } from "./ui/marketplace";
+
+export const MCP_SERVER_NAME = "clearapprove-monday";
+export const MCP_SERVER_TITLE = "ClearApprove for monday.com";
+export const MCP_SERVER_VERSION = "1.0.0";
+export const MCP_PROTOCOL_VERSION = "2025-03-26";
+export const MCP_HTTP_METHODS = ["GET", "HEAD", "POST", "OPTIONS"] as const;
+
+const MAX_MCP_BODY_BYTES = 128 * 1024;
+const MAX_PROMPT_LENGTH = 2_000;
+const MIN_PROMPT_LENGTH = 5;
+const MAX_ITEMS_PER_CALL = 50;
+
+const MCP_JSON_HEADERS: Readonly<Record<string, string>> = {
+  "Content-Type": "application/json; charset=utf-8",
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, HEAD, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Accept, Mcp-Session-Id",
+  "Cache-Control": "no-store",
+  "X-Content-Type-Options": "nosniff",
+};
+
+const SAMPLE_POLICY_PROMPT =
+  "If Amount > 10000 or Vendor Tier is New, require Finance Lead then VP Legal; if under 1000 and Department is Engineering, auto-approve";
+
+export const MCP_TOOLS_CATALOG = [
+  {
+    name: "compile_approval_rule",
+    description:
+      "Deterministically compile a plain-English approval routing policy into a schema-validated, zero-eval JSON RuleSetAST and dry-run it against board items to produce a Before -> After routing proof table.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["prompt"],
+      properties: {
+        prompt: {
+          type: "string",
+          minLength: MIN_PROMPT_LENGTH,
+          maxLength: MAX_PROMPT_LENGTH,
+          description:
+            "Plain-English approval policy referencing board fields (amount, budget, department, vendor_tier, currency, category, priority). Example: 'If Amount > 10000 or Vendor Tier is New, require Finance Lead then VP Legal; if under 1000 and Department is Engineering, auto-approve'",
+        },
+        sampleItems: {
+          type: "array",
+          maxItems: MAX_ITEMS_PER_CALL,
+          description:
+            "Optional board items to dry-run against the compiled AST. Omit to run against ClearApprove's built-in 5-item monday.com reference board.",
+          items: {
+            type: "object",
+            required: ["itemId", "itemName", "amount", "department", "vendorTier"],
+            properties: {
+              itemId: { type: "string" },
+              itemName: { type: "string" },
+              amount: { type: "number" },
+              budget: { type: "number" },
+              currency: { type: "string" },
+              department: { type: "string" },
+              vendorTier: { type: "string" },
+              category: { type: "string" },
+              priority: { type: "string" },
+              dueDate: { type: "string" },
+              counterparty: { type: "string" },
+              currentStagesSummary: { type: "string" },
+            },
+          },
+        },
+      },
+    },
+  },
+  {
+    name: "evaluate_approval_routing",
+    description:
+      "Validate a ClearApprove RuleSetAST (or compile a plain-English policy prompt) and deterministically evaluate approval stages, matched branch, and execution mode (sequential, parallel_all, parallel_any, auto_approve, block) for one item or a batch of items.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        ast: {
+          type: "object",
+          description:
+            "A compiled ClearApprove RuleSetAST (version '1.0') to validate and evaluate. Provide either 'ast' or 'prompt'.",
+        },
+        prompt: {
+          type: "string",
+          minLength: MIN_PROMPT_LENGTH,
+          maxLength: MAX_PROMPT_LENGTH,
+          description:
+            "Optional plain-English policy prompt to compile deterministically before evaluation if 'ast' is omitted.",
+        },
+        item: {
+          type: "object",
+          description:
+            "Single board item to evaluate. Provide either 'item' or 'items'.",
+          required: ["itemId", "itemName", "amount", "department", "vendorTier"],
+          properties: {
+            itemId: { type: "string" },
+            itemName: { type: "string" },
+            amount: { type: "number" },
+            budget: { type: "number" },
+            currency: { type: "string" },
+            department: { type: "string" },
+            vendorTier: { type: "string" },
+            category: { type: "string" },
+            priority: { type: "string" },
+            dueDate: { type: "string" },
+            counterparty: { type: "string" },
+            currentStagesSummary: { type: "string" },
+          },
+        },
+        items: {
+          type: "array",
+          minItems: 1,
+          maxItems: MAX_ITEMS_PER_CALL,
+          description:
+            "Batch of board items to dry-run against the RuleSetAST. Provide either 'item' or 'items'.",
+          items: {
+            type: "object",
+            required: ["itemId", "itemName", "amount", "department", "vendorTier"],
+            properties: {
+              itemId: { type: "string" },
+              itemName: { type: "string" },
+              amount: { type: "number" },
+              budget: { type: "number" },
+              currency: { type: "string" },
+              department: { type: "string" },
+              vendorTier: { type: "string" },
+              category: { type: "string" },
+              priority: { type: "string" },
+              dueDate: { type: "string" },
+              counterparty: { type: "string" },
+              currentStagesSummary: { type: "string" },
+            },
+          },
+        },
+      },
+    },
+  },
+] as const;
+
+function mcpJsonResponse(
+  payload: unknown,
+  status = 200,
+  extraHeaders?: Record<string, string>
+): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      ...MCP_JSON_HEADERS,
+      ...extraHeaders,
+    },
+  });
+}
+
+export function buildMcpRegistryManifest(origin = CLEARAPPROVE_BASE_URL) {
+  return {
+    name: "io.github.nsangwan/clearapprove",
+    title: MCP_SERVER_TITLE,
+    description:
+      "Deterministic multi-stage approval routing AST compiler and evaluator for monday.com workspaces with zero eval(), sequential/parallel gates, and SHA-256 audit trails.",
+    version: MCP_SERVER_VERSION,
+    protocolVersion: MCP_PROTOCOL_VERSION,
+    mondayAppId: CLEARAPPROVE_APP_ID,
+    publisher: {
+      name: "PiStack",
+      url: "https://pistacks.com",
+      supportEmail: SUPPORT_EMAIL,
+    },
+    homepage: origin,
+    documentationUrl: `${origin}/how-to-use`,
+    pricingUrl: `${origin}/pricing`,
+    llmsTxtUrl: `${origin}/llms.txt`,
+    serverCardUrl: `${origin}/.well-known/mcp/server-card.json`,
+    transport: {
+      type: "streamable-http",
+      url: `${origin}/mcp`,
+      methods: MCP_HTTP_METHODS,
+      cors: "*",
+    },
+    capabilities: {
+      tools: {
+        listChanged: false,
+      },
+    },
+    tools: MCP_TOOLS_CATALOG,
+    clientConfig: {
+      mcpServers: {
+        clearapprove: {
+          type: "http",
+          url: `${origin}/mcp`,
+        },
+      },
+    },
+  };
+}
+
+export function buildMcpServerCard(
+  env?: PolarEnvBindings,
+  origin = CLEARAPPROVE_BASE_URL
+) {
+  const registry = buildMcpRegistryManifest(origin);
+  const checkoutConfig = resolveCheckoutConfig(env);
+  const upgrade = buildUpgradeMetadata(env, origin);
+
+  return {
+    serverInfo: {
+      name: registry.name,
+      title: registry.title,
+      version: registry.version,
+      description: registry.description,
+      websiteUrl: origin,
+    },
+    mcpEndpoint: `${origin}/mcp`,
+    transport: {
+      type: "streamable-http",
+      endpoint: `${origin}/mcp`,
+    },
+    capabilities: {
+      tools: {
+        listChanged: false,
+      },
+    },
+    authentication: {
+      type: "none",
+      documentation: `${origin}/llms.txt`,
+    },
+    discovery: {
+      mcpManifest: `${origin}/.well-known/mcp.json`,
+      serverCard: `${origin}/.well-known/mcp/server-card.json`,
+      llmsTxt: `${origin}/llms.txt`,
+    },
+    pricing: {
+      freeTier:
+        "Free Starter ($0/mo) with unlimited deterministic approval AST compilation & evaluation MCP calls + 25,000 monthly Workers AI tokens",
+      proPlan: "ClearApprove Pro ($19/mo)",
+      proCheckoutUrl: checkoutConfig.checkout.pro,
+      enterprisePlan: "ClearApprove Enterprise ($79/mo)",
+      enterpriseCheckoutUrl: checkoutConfig.checkout.enterprise,
+      wiseB2bInvoiceUrl: upgrade.wiseB2b.invoiceUrl,
+      pricingUrl: `${origin}/pricing`,
+      mondayPricingUrl: `${origin}/monday-pricing`,
+      supportedCurrencies: [...BILLING_CURRENCIES],
+    },
+    tools: MCP_TOOLS_CATALOG,
+  };
+}
+
+export function handleMcpServerCardResponse(
+  env?: PolarEnvBindings,
+  origin = CLEARAPPROVE_BASE_URL
+): Response {
+  return mcpJsonResponse(buildMcpServerCard(env, origin), 200, {
+    "Cache-Control": "public, max-age=300",
+  });
+}
+
+export function handleMcpManifestResponse(origin = CLEARAPPROVE_BASE_URL): Response {
+  return mcpJsonResponse(buildMcpRegistryManifest(origin), 200, {
+    "Cache-Control": "public, max-age=300",
+  });
+}
+
+export function handleMcpGetDiscovery(origin = CLEARAPPROVE_BASE_URL): Response {
+  return mcpJsonResponse({
+    name: MCP_SERVER_NAME,
+    registryName: "io.github.nsangwan/clearapprove",
+    version: MCP_SERVER_VERSION,
+    protocolVersion: MCP_PROTOCOL_VERSION,
+    transport: "streamable-http",
+    endpoint: `${origin}/mcp`,
+    manifestUrl: `${origin}/.well-known/mcp.json`,
+    serverCardUrl: `${origin}/.well-known/mcp/server-card.json`,
+    tools: MCP_TOOLS_CATALOG,
+  });
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function normalizeSampleBoardItem(
+  raw: unknown,
+  path: string
+): { ok: true; item: SampleBoardItem } | { ok: false; error: string } {
+  if (!isPlainObject(raw)) {
+    return { ok: false, error: `${path} must be an object.` };
+  }
+  const itemId = typeof raw.itemId === "string" ? raw.itemId.trim() : "";
+  const itemName = typeof raw.itemName === "string" ? raw.itemName.trim() : "";
+  const amount = typeof raw.amount === "number" && Number.isFinite(raw.amount) ? raw.amount : NaN;
+  const department = typeof raw.department === "string" ? raw.department.trim() : "";
+  const vendorTier = typeof raw.vendorTier === "string" ? raw.vendorTier.trim() : "";
+
+  if (!itemId) return { ok: false, error: `${path}.itemId must be a non-empty string.` };
+  if (!itemName) return { ok: false, error: `${path}.itemName must be a non-empty string.` };
+  if (!Number.isFinite(amount)) {
+    return { ok: false, error: `${path}.amount must be a finite number.` };
+  }
+  if (!department) return { ok: false, error: `${path}.department must be a non-empty string.` };
+  if (!vendorTier) return { ok: false, error: `${path}.vendorTier must be a non-empty string.` };
+
+  const budget =
+    typeof raw.budget === "number" && Number.isFinite(raw.budget) ? raw.budget : amount;
+  const currency =
+    typeof raw.currency === "string" && raw.currency.trim() ? raw.currency.trim().toUpperCase() : "USD";
+  const category =
+    typeof raw.category === "string" && raw.category.trim() ? raw.category.trim() : "General";
+  const priority =
+    typeof raw.priority === "string" && raw.priority.trim() ? raw.priority.trim() : "Medium";
+  const dueDate =
+    typeof raw.dueDate === "string" && raw.dueDate.trim() ? raw.dueDate.trim() : "2027-01-31";
+  const counterparty =
+    typeof raw.counterparty === "string" && raw.counterparty.trim()
+      ? raw.counterparty.trim()
+      : "Unspecified Vendor";
+  const currentStagesSummary =
+    typeof raw.currentStagesSummary === "string" && raw.currentStagesSummary.trim()
+      ? raw.currentStagesSummary.trim()
+      : undefined;
+
+  return {
+    ok: true,
+    item: {
+      itemId,
+      itemName,
+      amount,
+      budget,
+      currency,
+      department,
+      vendorTier,
+      category,
+      priority,
+      dueDate,
+      counterparty,
+      ...(currentStagesSummary ? { currentStagesSummary } : {}),
+    },
+  };
+}
+
+function getDefaultSampleItems(): SampleBoardItem[] {
+  return workflowsToSampleBoardItems(buildSeedWorkflows("mcp-public", "demo-board"));
+}
+
+async function readBoundedText(request: Request, maxBytes: number): Promise<string | null> {
+  const declared = Number(request.headers.get("Content-Length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    return null;
+  }
+  const text = await request.text();
+  if (new TextEncoder().encode(text).byteLength > maxBytes) {
+    return null;
+  }
+  return text;
+}
+
+export async function handleMcpPostJsonRpc(
+  request: Request,
+  ctx?: ExecutionContext,
+  env?: PolarEnvBindings
+): Promise<Response> {
+  const upgrade = buildUpgradeMetadata(env);
+
+  const rawText = await readBoundedText(request, MAX_MCP_BODY_BYTES);
+  if (rawText === null) {
+    return mcpJsonResponse(
+      {
+        jsonrpc: "2.0",
+        id: null,
+        error: {
+          code: -32600,
+          message: `Request body exceeds ${MAX_MCP_BODY_BYTES} byte limit.`,
+          data: {
+            isError: true,
+            upgrade,
+          },
+        },
+      },
+      413
+    );
+  }
+
+  let body: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(rawText);
+    if (!isPlainObject(parsed)) {
+      throw new Error("Expected JSON-RPC object.");
+    }
+    body = parsed;
+  } catch {
+    emitOps(ctx, request, {
+      app: OPS_APP,
+      kind: "funnel",
+      stage: "mcp_call",
+      route: "/mcp",
+      context: "error:parse_error",
+    });
+    return mcpJsonResponse(
+      {
+        jsonrpc: "2.0",
+        id: null,
+        error: {
+          code: -32700,
+          message: "Parse error: invalid JSON body.",
+          data: {
+            isError: true,
+            repairHint: {
+              rule: "MCP_PARSE_ERROR",
+              recommendedAction:
+                "Send a valid JSON-RPC 2.0 object with Content-Type: application/json.",
+              examplePayload: {
+                jsonrpc: "2.0",
+                id: 1,
+                method: "tools/call",
+                params: {
+                  name: "compile_approval_rule",
+                  arguments: {
+                    prompt: SAMPLE_POLICY_PROMPT,
+                  },
+                },
+              },
+            },
+            upgrade,
+          },
+        },
+      },
+      400
+    );
+  }
+
+  const rpcId = body.id ?? null;
+  const method = typeof body.method === "string" ? body.method : "";
+
+  if (body.jsonrpc !== "2.0" || !method) {
+    return mcpJsonResponse(
+      {
+        jsonrpc: "2.0",
+        id: rpcId,
+        error: {
+          code: -32600,
+          message: "Invalid Request: expected JSON-RPC 2.0 envelope with 'jsonrpc': '2.0' and 'method'.",
+          data: {
+            isError: true,
+            repairHint: {
+              rule: "MCP_INVALID_REQUEST",
+              recommendedAction:
+                "Include jsonrpc: '2.0' and a supported method ('initialize', 'notifications/initialized', 'ping', 'tools/list', or 'tools/call').",
+              examplePayload: {
+                jsonrpc: "2.0",
+                id: 1,
+                method: "tools/list",
+              },
+            },
+            upgrade,
+          },
+        },
+      },
+      400
+    );
+  }
+
+  if (method === "initialize") {
+    emitOps(ctx, request, {
+      app: OPS_APP,
+      kind: "funnel",
+      stage: "mcp_call",
+      route: "/mcp",
+      context: "method:initialize",
+    });
+    return mcpJsonResponse({
+      jsonrpc: "2.0",
+      id: rpcId,
+      result: {
+        protocolVersion: MCP_PROTOCOL_VERSION,
+        capabilities: {
+          tools: { listChanged: false },
+        },
+        serverInfo: {
+          name: MCP_SERVER_NAME,
+          version: MCP_SERVER_VERSION,
+        },
+        instructions:
+          "Use compile_approval_rule to compile plain-English approval policies into a zero-eval JSON RuleSetAST with a Before -> After dry-run proof table, and evaluate_approval_routing to validate a RuleSetAST and evaluate approval stages for one or more board items.",
+      },
+    });
+  }
+
+  if (method === "notifications/initialized") {
+    return new Response(null, {
+      status: 202,
+      headers: {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, HEAD, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Accept, Mcp-Session-Id",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  }
+
+  if (method === "ping") {
+    return mcpJsonResponse({ jsonrpc: "2.0", id: rpcId, result: {} });
+  }
+
+  if (method === "tools/list") {
+    emitOps(ctx, request, {
+      app: OPS_APP,
+      kind: "funnel",
+      stage: "mcp_call",
+      route: "/mcp",
+      context: "method:tools/list",
+    });
+    return mcpJsonResponse({
+      jsonrpc: "2.0",
+      id: rpcId,
+      result: {
+        tools: MCP_TOOLS_CATALOG,
+      },
+    });
+  }
+
+  if (method === "tools/call") {
+    const params = isPlainObject(body.params) ? body.params : {};
+    const toolName = typeof params.name === "string" ? params.name.trim() : "";
+    const args = isPlainObject(params.arguments) ? params.arguments : {};
+
+    if (toolName === "compile_approval_rule") {
+      emitOps(ctx, request, {
+        app: OPS_APP,
+        kind: "funnel",
+        stage: "mcp_call",
+        route: "/mcp",
+        context: "tool:compile_approval_rule",
+      });
+
+      const prompt = typeof args.prompt === "string" ? args.prompt.trim() : "";
+      if (prompt.length < MIN_PROMPT_LENGTH || prompt.length > MAX_PROMPT_LENGTH) {
+        return mcpJsonResponse({
+          jsonrpc: "2.0",
+          id: rpcId,
+          error: {
+            code: -32602,
+            message: `Invalid params: 'prompt' must be a string between ${MIN_PROMPT_LENGTH} and ${MAX_PROMPT_LENGTH} characters.`,
+            data: {
+              isError: true,
+              repairHint: {
+                rule: "MCP_INVALID_PROMPT",
+                recommendedAction:
+                  "Provide a plain-English approval routing rule in arguments.prompt (5-2000 chars).",
+                examplePayload: {
+                  jsonrpc: "2.0",
+                  id: 1,
+                  method: "tools/call",
+                  params: {
+                    name: "compile_approval_rule",
+                    arguments: {
+                      prompt: SAMPLE_POLICY_PROMPT,
+                    },
+                  },
+                },
+              },
+              upgrade,
+            },
+          },
+        });
+      }
+
+      let sampleItems: SampleBoardItem[];
+      if (args.sampleItems !== undefined) {
+        if (
+          !Array.isArray(args.sampleItems) ||
+          args.sampleItems.length === 0 ||
+          args.sampleItems.length > MAX_ITEMS_PER_CALL
+        ) {
+          return mcpJsonResponse({
+            jsonrpc: "2.0",
+            id: rpcId,
+            error: {
+              code: -32602,
+              message: `Invalid params: 'sampleItems' must be an array of 1 to ${MAX_ITEMS_PER_CALL} board items when provided.`,
+              data: {
+                isError: true,
+                repairHint: {
+                  rule: "MCP_INVALID_SAMPLE_ITEMS",
+                  recommendedAction:
+                    "Omit 'sampleItems' to use ClearApprove's 5-item default board, or pass 1-50 item objects with itemId, itemName, amount, department, and vendorTier.",
+                  examplePayload: {
+                    jsonrpc: "2.0",
+                    id: 1,
+                    method: "tools/call",
+                    params: {
+                      name: "compile_approval_rule",
+                      arguments: {
+                        prompt: SAMPLE_POLICY_PROMPT,
+                        sampleItems: [
+                          {
+                            itemId: "1001",
+                            itemName: "Q1 PenTest SOW",
+                            amount: 18400,
+                            budget: 15000,
+                            currency: "USD",
+                            department: "Security",
+                            vendorTier: "New",
+                          },
+                        ],
+                      },
+                    },
+                  },
+                },
+                upgrade,
+              },
+            },
+          });
+        }
+        const normalized: SampleBoardItem[] = [];
+        for (let i = 0; i < args.sampleItems.length; i++) {
+          const check = normalizeSampleBoardItem(args.sampleItems[i], `sampleItems[${i}]`);
+          if (!check.ok) {
+            return mcpJsonResponse({
+              jsonrpc: "2.0",
+              id: rpcId,
+              error: {
+                code: -32602,
+                message: `Invalid params: ${check.error}`,
+                data: {
+                  isError: true,
+                  repairHint: {
+                    rule: "MCP_INVALID_SAMPLE_ITEM_SHAPE",
+                    recommendedAction:
+                      "Each sampleItem requires string itemId, itemName, department, vendorTier and finite numeric amount.",
+                    examplePayload: {
+                      jsonrpc: "2.0",
+                      id: 1,
+                      method: "tools/call",
+                      params: {
+                        name: "compile_approval_rule",
+                        arguments: {
+                          prompt: SAMPLE_POLICY_PROMPT,
+                          sampleItems: [
+                            {
+                              itemId: "1001",
+                              itemName: "Q1 PenTest SOW",
+                              amount: 18400,
+                              budget: 15000,
+                              currency: "USD",
+                              department: "Security",
+                              vendorTier: "New",
+                            },
+                          ],
+                        },
+                      },
+                    },
+                  },
+                  upgrade,
+                },
+              },
+            });
+          }
+          normalized.push(check.item);
+        }
+        sampleItems = normalized;
+      } else {
+        sampleItems = getDefaultSampleItems();
+      }
+
+      const ast = compileRuleDeterministically(prompt);
+      const validation = validateRuleAST(ast);
+      if (!validation.valid) {
+        return mcpJsonResponse(
+          {
+            jsonrpc: "2.0",
+            id: rpcId,
+            error: {
+              code: -32603,
+              message: `Internal compiler invariant failed: ${validation.errors.join("; ")}`,
+              data: { isError: true, upgrade },
+            },
+          },
+          500
+        );
+      }
+
+      const proofTable = dryRunRuleAST(validation.ast, sampleItems);
+      const changedCount = proofTable.filter((row) => row.changed).length;
+      const structuredContent = {
+        ast: validation.ast,
+        validationPassed: true,
+        evalFree: true,
+        compilerSource: "deterministic_compiler",
+        proofTable,
+        summary: {
+          branchCount: validation.ast.branches.length,
+          evaluatedItems: proofTable.length,
+          reroutedItems: changedCount,
+        },
+        upgrade,
+      };
+
+      return mcpJsonResponse({
+        jsonrpc: "2.0",
+        id: rpcId,
+        result: {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify(structuredContent, null, 2),
+            },
+          ],
+          structuredContent,
+          _meta: {
+            upgrade,
+          },
+        },
+      });
+    }
+
+    if (toolName === "evaluate_approval_routing") {
+      emitOps(ctx, request, {
+        app: OPS_APP,
+        kind: "funnel",
+        stage: "mcp_call",
+        route: "/mcp",
+        context: "tool:evaluate_approval_routing",
+      });
+
+      const hasAst = args.ast !== undefined;
+      const hasPrompt = typeof args.prompt === "string" && args.prompt.trim().length > 0;
+      const hasItem = args.item !== undefined;
+      const hasItems = args.items !== undefined;
+
+      const evalExamplePayload = {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "evaluate_approval_routing",
+          arguments: {
+            prompt: SAMPLE_POLICY_PROMPT,
+            item: {
+              itemId: "1001",
+              itemName: "Q1 PenTest SOW",
+              amount: 18400,
+              budget: 15000,
+              currency: "USD",
+              department: "Security",
+              vendorTier: "New",
+            },
+          },
+        },
+      };
+
+      if (!hasAst && !hasPrompt) {
+        return mcpJsonResponse({
+          jsonrpc: "2.0",
+          id: rpcId,
+          error: {
+            code: -32602,
+            message:
+              "Invalid params: provide either 'ast' (a RuleSetAST object) or 'prompt' (a plain-English approval policy).",
+            data: {
+              isError: true,
+              repairHint: {
+                rule: "MCP_MISSING_RULE_SOURCE",
+                recommendedAction:
+                  "Pass either a compiled RuleSetAST in arguments.ast or a plain-English policy string in arguments.prompt.",
+                examplePayload: evalExamplePayload,
+              },
+              upgrade,
+            },
+          },
+        });
+      }
+
+      if (!hasItem && !hasItems) {
+        return mcpJsonResponse({
+          jsonrpc: "2.0",
+          id: rpcId,
+          error: {
+            code: -32602,
+            message:
+              "Invalid params: provide either 'item' (single board item) or 'items' (array of board items) to evaluate.",
+            data: {
+              isError: true,
+              repairHint: {
+                rule: "MCP_MISSING_EVALUATION_ITEMS",
+                recommendedAction:
+                  "Provide a board item in arguments.item or an array of 1-50 items in arguments.items.",
+                examplePayload: evalExamplePayload,
+              },
+              upgrade,
+            },
+          },
+        });
+      }
+
+      let validatedAst: RuleSetAST;
+      let ruleSource: "provided_ast" | "compiled_prompt";
+
+      if (hasAst) {
+        const validation = validateRuleAST(args.ast);
+        if (!validation.valid) {
+          return mcpJsonResponse({
+            jsonrpc: "2.0",
+            id: rpcId,
+            error: {
+              code: -32602,
+              message: `Invalid params: 'ast' failed RuleSetAST schema validation: ${validation.errors.join("; ")}`,
+              data: {
+                isError: true,
+                validationErrors: validation.errors,
+                repairHint: {
+                  rule: "MCP_INVALID_RULE_AST",
+                  recommendedAction:
+                    "Fix the RuleSetAST schema errors listed in validationErrors, or call compile_approval_rule first to generate a valid version '1.0' AST.",
+                  examplePayload: evalExamplePayload,
+                },
+                upgrade,
+              },
+            },
+          });
+        }
+        validatedAst = validation.ast;
+        ruleSource = "provided_ast";
+      } else {
+        const prompt = (args.prompt as string).trim();
+        if (prompt.length < MIN_PROMPT_LENGTH || prompt.length > MAX_PROMPT_LENGTH) {
+          return mcpJsonResponse({
+            jsonrpc: "2.0",
+            id: rpcId,
+            error: {
+              code: -32602,
+              message: `Invalid params: 'prompt' must be between ${MIN_PROMPT_LENGTH} and ${MAX_PROMPT_LENGTH} characters.`,
+              data: {
+                isError: true,
+                repairHint: {
+                  rule: "MCP_INVALID_PROMPT",
+                  recommendedAction:
+                    "Provide a plain-English approval policy string (5-2000 chars) in arguments.prompt.",
+                  examplePayload: evalExamplePayload,
+                },
+                upgrade,
+              },
+            },
+          });
+        }
+        const compiled = compileRuleDeterministically(prompt);
+        const validation = validateRuleAST(compiled);
+        if (!validation.valid) {
+          return mcpJsonResponse(
+            {
+              jsonrpc: "2.0",
+              id: rpcId,
+              error: {
+                code: -32603,
+                message: `Internal compiler invariant failed: ${validation.errors.join("; ")}`,
+                data: { isError: true, upgrade },
+              },
+            },
+            500
+          );
+        }
+        validatedAst = validation.ast;
+        ruleSource = "compiled_prompt";
+      }
+
+      if (hasItem) {
+        const check = normalizeSampleBoardItem(args.item, "item");
+        if (!check.ok) {
+          return mcpJsonResponse({
+            jsonrpc: "2.0",
+            id: rpcId,
+            error: {
+              code: -32602,
+              message: `Invalid params: ${check.error}`,
+              data: {
+                isError: true,
+                repairHint: {
+                  rule: "MCP_INVALID_ITEM_SHAPE",
+                  recommendedAction:
+                    "Provide item with string itemId, itemName, department, vendorTier and finite numeric amount.",
+                  examplePayload: evalExamplePayload,
+                },
+                upgrade,
+              },
+            },
+          });
+        }
+
+        const evaluated = evaluateRuleAST(validatedAst, check.item);
+        const stagesSummary = summarizeStages(evaluated.outcome.mode, evaluated.outcome.stages);
+        const structuredContent = {
+          ruleSource,
+          validationPassed: true,
+          evalFree: true,
+          itemId: check.item.itemId,
+          itemName: check.item.itemName,
+          matchedBranchId: evaluated.branchId,
+          matchedBranchLabel: evaluated.branchLabel,
+          outcome: evaluated.outcome,
+          stagesSummary,
+          upgrade,
+        };
+
+        return mcpJsonResponse({
+          jsonrpc: "2.0",
+          id: rpcId,
+          result: {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify(structuredContent, null, 2),
+              },
+            ],
+            structuredContent,
+            _meta: {
+              upgrade,
+            },
+          },
+        });
+      }
+
+      // Batch items evaluation
+      if (
+        !Array.isArray(args.items) ||
+        args.items.length === 0 ||
+        args.items.length > MAX_ITEMS_PER_CALL
+      ) {
+        return mcpJsonResponse({
+          jsonrpc: "2.0",
+          id: rpcId,
+          error: {
+            code: -32602,
+            message: `Invalid params: 'items' must be a non-empty array of at most ${MAX_ITEMS_PER_CALL} board items.`,
+            data: {
+              isError: true,
+              repairHint: {
+                rule: "MCP_INVALID_ITEMS_ARRAY",
+                recommendedAction:
+                  "Provide an array of 1-50 board items in arguments.items.",
+                examplePayload: evalExamplePayload,
+              },
+              upgrade,
+            },
+          },
+        });
+      }
+
+      const normalizedItems: SampleBoardItem[] = [];
+      for (let i = 0; i < args.items.length; i++) {
+        const check = normalizeSampleBoardItem(args.items[i], `items[${i}]`);
+        if (!check.ok) {
+          return mcpJsonResponse({
+            jsonrpc: "2.0",
+            id: rpcId,
+            error: {
+              code: -32602,
+              message: `Invalid params: ${check.error}`,
+              data: {
+                isError: true,
+                repairHint: {
+                  rule: "MCP_INVALID_ITEM_SHAPE",
+                  recommendedAction:
+                    "Each item requires string itemId, itemName, department, vendorTier and finite numeric amount.",
+                  examplePayload: evalExamplePayload,
+                },
+                upgrade,
+              },
+            },
+          });
+        }
+        normalizedItems.push(check.item);
+      }
+
+      const proofTable = dryRunRuleAST(validatedAst, normalizedItems);
+      const structuredContent = {
+        ruleSource,
+        validationPassed: true,
+        evalFree: true,
+        evaluatedCount: proofTable.length,
+        reroutedCount: proofTable.filter((r) => r.changed).length,
+        proofTable,
+        upgrade,
+      };
+
+      return mcpJsonResponse({
+        jsonrpc: "2.0",
+        id: rpcId,
+        result: {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify(structuredContent, null, 2),
+            },
+          ],
+          structuredContent,
+          _meta: {
+            upgrade,
+          },
+        },
+      });
+    }
+
+    return mcpJsonResponse({
+      jsonrpc: "2.0",
+      id: rpcId,
+      error: {
+        code: -32602,
+        message: `Unknown tool '${toolName}'. Available tools: compile_approval_rule, evaluate_approval_routing.`,
+        data: {
+          isError: true,
+          repairHint: {
+            rule: "MCP_UNKNOWN_TOOL",
+            recommendedAction:
+              "Call tools/list to inspect schemas, or invoke 'compile_approval_rule' or 'evaluate_approval_routing'.",
+            examplePayload: {
+              jsonrpc: "2.0",
+              id: 1,
+              method: "tools/call",
+              params: {
+                name: "compile_approval_rule",
+                arguments: {
+                  prompt: SAMPLE_POLICY_PROMPT,
+                },
+              },
+            },
+          },
+          upgrade,
+        },
+      },
+    });
+  }
+
+  return mcpJsonResponse({
+    jsonrpc: "2.0",
+    id: rpcId,
+    error: {
+      code: -32601,
+      message: `Method not found: '${method}'. Supported methods: initialize, notifications/initialized, ping, tools/list, tools/call.`,
+    },
+  });
+}

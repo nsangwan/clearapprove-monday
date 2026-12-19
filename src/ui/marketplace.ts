@@ -384,7 +384,17 @@ export function buildSitemapXml(): string {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
 }
 
-export function buildLlmsTxt(): string {
+export function buildLlmsTxt(checkout?: {
+  pro?: string | null;
+  enterprise?: string | null;
+  wiseB2b?: string | null;
+}): string {
+  const proUrl =
+    checkout?.pro ?? "https://buy.polar.sh/polar_cl_n7yxjMAJAe3HSoEe5uJd2fJhS8vAIMr0fSavE0zvujR";
+  const enterpriseUrl =
+    checkout?.enterprise ?? "https://buy.polar.sh/polar_cl_W2z65TrDpHjlyPTM1ALZXKWop2Wgfx4hNHxjd20aGYm";
+  const wiseUrl = checkout?.wiseB2b ?? `${CLEARAPPROVE_BASE_URL}/?upgrade=wise`;
+
   return `# ClearApprove for monday.com (PiStack)
 
 > Multi-stage sequential and parallel approvals for monday.com with side-by-side inline SOW/invoice/proof preview, Cloudflare Workers AI plain-English rule compilation + 5-item deterministic Before -> After proof table, two-way GraphQL status/update sync, and permanent zero-lockout SHA-256 CSV audit trails.
@@ -392,11 +402,24 @@ export function buildLlmsTxt(): string {
 - **monday.com App ID:** ${CLEARAPPROVE_APP_ID}
 - **Live Workspace & Sandbox:** ${CLEARAPPROVE_BASE_URL}/
 - **Native monday.com Pricing:** ${CLEARAPPROVE_BASE_URL}/pricing (Free $0/mo <=3 users, Team $19/mo <=15 users, Pro $39/mo <=50 users, Enterprise $79/mo unlimited users)
+- **Instant Card Checkout (Polar):**
+  - **Pro ($19/mo):** ${proUrl}
+  - **Enterprise ($79/mo):** ${enterpriseUrl}
+- **Wise B2B Invoice:** ${wiseUrl}
 - **Animated 3-Step Demo Walkthrough:** ${CLEARAPPROVE_BASE_URL}/demo-video
 - **How to Use & Reviewer Guide:** ${CLEARAPPROVE_BASE_URL}/how-to-use
 - **Privacy Policy:** ${CLEARAPPROVE_BASE_URL}/privacy
 - **Terms of Service:** ${CLEARAPPROVE_BASE_URL}/terms
 - **Support Contact:** ${SUPPORT_EMAIL}
+
+## Hosted Streamable HTTP MCP Server (Zero Auth, Stateless JSON-RPC 2.0)
+- **MCP Endpoint:** \`POST ${CLEARAPPROVE_BASE_URL}/mcp\`
+- **MCP Server Card:** \`GET ${CLEARAPPROVE_BASE_URL}/.well-known/mcp/server-card.json\`
+- **MCP Registry Manifest:** \`GET ${CLEARAPPROVE_BASE_URL}/.well-known/mcp.json\`
+- **Checkout Config API:** \`GET ${CLEARAPPROVE_BASE_URL}/api/v1/config\`
+- **Deterministic MCP Tools:**
+  1. \`compile_approval_rule\`: Compiles a plain-English approval policy into a schema-validated, zero-eval JSON \`RuleSetAST\` and dry-runs a Before -> After proof table.
+  2. \`evaluate_approval_routing\`: Validates a \`RuleSetAST\` (or compiles a policy prompt) and evaluates matched branch, stage sequence, and execution mode (\`sequential\`, \`parallel_all\`, \`parallel_any\`, \`auto_approve\`, \`block\`) for one or more board items.
 
 ## Architecture & Security Highlights
 - **AI Compiler + Deterministic Verifier:** Uses Cloudflare Workers AI (\`@cf/meta/llama-3.3-70b-instruct-fp8-fast\`) to compile plain-English approval policies into strict, schema-validated JSON Rule ASTs (\`evalFree: true\`, zero \`eval()\`), consuming 0 monday.com AI credits.
