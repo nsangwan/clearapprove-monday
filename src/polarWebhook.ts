@@ -93,12 +93,14 @@ type Entitlement = {
   key: string;
   productId: string;
   tier: "pro" | "enterprise";
+  accountId?: string;
   customerId?: string;
   orderId?: string;
   emailHash?: string;
   state: "active" | "suspended" | "revoked";
   expiresAt: number | null;
   occurredAt: number;
+  subscriptionEvent?: boolean;
   delivery: string;
 };
 
@@ -130,15 +132,39 @@ function lifecycle(type: string, data: Fields): Pick<Entitlement, "state" | "exp
 
 // One writer per order or subscription. KV alone cannot serialize concurrent deliveries.
 export class PolarPurchase extends DurableObject<Env> {
+  // Account objects index purchase keys only. Check the authoritative purchase
+  // on every read, including when a mirror write or index removal failed.
+  async indexPurchase(key: string, active: boolean) {
+    if (active) await this.ctx.storage.put(key, true);
+    else await this.ctx.storage.delete(key);
+  }
+
+  async activeTier(accountId: string) {
+    const current = await this.ctx.storage.get<Entitlement>("current");
+    if (current?.accountId === accountId && current.state === "active" &&
+        (current.expiresAt == null || current.expiresAt > Date.now())) return current.tier;
+  }
+
+  async accountTier(accountId: string): Promise<Entitlement["tier"] | undefined> {
+    const keys = await this.ctx.storage.list<boolean>();
+    let tier: Entitlement["tier"] | undefined;
+    for (const key of keys.keys()) {
+      const active = await this.env.POLAR_PURCHASES.getByName(key).activeTier(accountId);
+      if (active === "enterprise") return active;
+      if (active) tier = active;
+    }
+    return tier;
+  }
+
   async apply(change: Entitlement) {
     return this.ctx.blockConcurrencyWhile(() =>
-      applyChange(this.ctx.storage, this.env.POLAR_ENTITLEMENTS, change)
+      applyChange(this.ctx.storage, this.env.POLAR_ENTITLEMENTS, change, this.env.POLAR_PURCHASES)
     );
   }
 
   async alarm() {
     await this.ctx.blockConcurrencyWhile(async () => {
-      await flushPurchase(this.ctx.storage, this.env.POLAR_ENTITLEMENTS);
+      await flushPurchase(this.ctx.storage, this.env.POLAR_ENTITLEMENTS, this.env.POLAR_PURCHASES);
     });
   }
 }
@@ -148,31 +174,45 @@ type Mirror = { put(key: string, value: string): Promise<unknown> };
 export async function applyChange(
   storage: DurableObjectStorage,
   kv: Mirror,
-  change: Entitlement
+  change: Entitlement,
+  purchases?: Env["POLAR_PURCHASES"]
 ) {
   const prior = await storage.get<Entitlement>("current");
   const seen = await storage.get<boolean>(change.delivery);
   const terminal = prior?.state === "revoked" ||
     (prior?.expiresAt != null && prior.expiresAt <= Date.now());
+  // Linked payments are provisional. The first subscription lifecycle event
+  // wins even when it predates the payment or arrives out of order.
+  const provisional = prior?.key.startsWith("subscription:") && prior.orderId &&
+    !prior.subscriptionEvent && change.subscriptionEvent;
   const stale = prior && change.state !== "revoked" && (
-    change.occurredAt < prior.occurredAt ||
+    (!provisional && change.occurredAt < prior.occurredAt) ||
     (change.orderId && prior.key.startsWith("subscription:"))
   );
   if (!seen && !terminal && !stale) {
     const current = {
       ...change,
+      accountId: prior?.accountId ?? change.accountId,
       emailHash: change.emailHash ?? prior?.emailHash,
       customerId: change.customerId ?? prior?.customerId,
       orderId: change.orderId ?? prior?.orderId,
     };
     await storage.put({ current, [change.delivery]: true, pending: true });
   }
-  return flushPurchase(storage, kv);
+  // A linked order may carry the field omitted from an earlier subscription
+  // event. Bind once without changing the subscription lifecycle.
+  if (prior && !prior.accountId && change.accountId && !terminal && stale && !seen) {
+    await storage.put({ current: { ...prior, accountId: change.accountId }, pending: true });
+  }
+  const ok = await flushPurchase(storage, kv, purchases);
+  const saved = await storage.get<Entitlement>("current");
+  if (ok && saved?.state === "active" && !saved.accountId && purchases) return "unbound";
+  return ok;
 }
 
 // Expire locally even if the final revoked webhook never arrives. Retry failed KV
 // writes independently of Polar, always publishing the latest durable state.
-async function flushPurchase(storage: DurableObjectStorage, kv: Mirror) {
+async function flushPurchase(storage: DurableObjectStorage, kv: Mirror, purchases?: Env["POLAR_PURCHASES"]) {
   const current = await storage.get<Entitlement>("current");
   if (!current) return false;
   if (current.state === "active" && current.expiresAt != null && current.expiresAt <= Date.now()) {
@@ -182,6 +222,10 @@ async function flushPurchase(storage: DurableObjectStorage, kv: Mirror) {
   if (await storage.get<boolean>("pending")) {
     await storage.setAlarm(Date.now() + 30000);
     try {
+      if (current.accountId && purchases) {
+        await purchases.getByName(`account:${current.accountId}`)
+          .indexPurchase(current.key, current.state === "active");
+      }
       await kv.put(current.key, JSON.stringify(current));
     } catch {
       return false;
@@ -234,12 +278,16 @@ export async function handlePolarWebhook(request: Request, env: Env) {
     const occurredAt = typeof timestamp === "string" ? Date.parse(timestamp)
       : Number(request.headers.get("webhook-timestamp")) * 1000;
     if (!Number.isFinite(occurredAt)) return reply(400);
+    const field = fields(data.custom_field_data).monday_account_id;
+    const accountId = typeof field === "string" && /^[1-9]\d{0,19}$/.test(field.trim())
+      ? field.trim() : undefined;
     const ok = await env.POLAR_PURCHASES.getByName(key).apply({
-      ...plan, ...state, key, occurredAt, emailHash,
+      ...plan, ...state, key, accountId, occurredAt, emailHash, subscriptionEvent: !order,
       delivery: `event:${request.headers.get("webhook-id")}`,
       customerId: identifier(data.customer_id ?? customer.id),
       orderId: order ? id : undefined,
     });
+    if (ok === "unbound") return reply(422);
     return reply(ok ? 200 : 503);
   } catch {
     // Never forward request data or storage exceptions to application telemetry.

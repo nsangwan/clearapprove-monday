@@ -1,12 +1,15 @@
 import { env } from "cloudflare:workers";
 import { createExecutionContext, runInDurableObject } from "cloudflare:test";
 import { beforeEach, expect, it, vi } from "vitest";
+import { ApprovalBoardDO } from "../src/do/ApprovalBoardDO";
+import { signMondayJwtHs256 } from "../src/monday/jwt";
 import worker from "../src/index";
 import { applyChange } from "../src/polarWebhook";
 
 const url = "https://clearapprove.pistacks.com/api/webhooks/polar";
 const secret = "fixture-signing-key";
-const order = { id: "one", product_id: env.POLAR_PRODUCT_PRO_ID,
+const custom_field_data = { monday_account_id: "123456" };
+const order = { custom_field_data, id: "one", product_id: env.POLAR_PRODUCT_PRO_ID,
   customer: { id: "buyer", email: "Test@Example.org" } };
 let raw: string;
 beforeEach(() => {
@@ -100,7 +103,7 @@ it("persists a refund even before payment", async () => {
   expect(await read(`order:${order.id}`)).toMatchObject({ state: "revoked" });
 });
 
-const sub = { id: "sub", product_id: env.POLAR_PRODUCT_ENTERPRISE_ID, status: "active" };
+const sub = { custom_field_data, id: "sub", product_id: env.POLAR_PRODUCT_ENTERPRISE_ID, status: "active" };
 it("keeps scheduled cancellation bounded and ignores late active updates and linked payments", async () => {
   await event("subscription.created", sub);
   await event("subscription.active", sub);
@@ -171,4 +174,85 @@ it("allows resuming before the scheduled end and clears the expiry alarm", async
   await event("subscription.updated", { ...sub, cancel_at_period_end: false });
   expect(await alarm()).toBeNull();
   expect(await read(key)).toMatchObject({ state: "active", expiresAt: null });
+});
+
+it("applies signed purchases to authenticated board limits immediately and falls back on revocation", async () => {
+  const account = "682395";
+  const field = { monday_account_id: account };
+  const board = (id = account) => runInDurableObject(
+    env.APPROVAL_BOARD_DO.getByName(`acct:${id}:board:paid`),
+    async (_, ctx) => {
+      const instance = new ApprovalBoardDO(ctx, { ...env, MONDAY_SIGNING_SECRET: "fixture" });
+      const { subscription, tokenLedger } = await instance.getBoardSnapshot(id, "paid");
+      return [subscription.source, subscription.planId, subscription.maxUsers, tokenLedger.monthlyLimit];
+    }
+  );
+  expect(await board()).toEqual(["free", "free", 3, 25000]);
+  await event("order.paid", { ...order, custom_field_data: field });
+  expect(await board()).toEqual(["polar", "pro", 50, 500000]);
+  await event("subscription.active", { ...sub, custom_field_data: field });
+  expect(await board()).toEqual(["polar", "enterprise", -1, 2000000]);
+  await event("subscription.updated", { ...sub, custom_field_data: { monday_account_id: "999" } });
+  expect(await board("999")).toEqual(["free", "free", 3, 25000]);
+  await event("subscription.revoked", { ...sub, custom_field_data: undefined });
+  expect(await board()).toEqual(["polar", "pro", 50, 500000]);
+  await event("order.refunded", { ...order, custom_field_data: undefined });
+  expect(await board()).toEqual(["free", "free", 3, 25000]);
+});
+
+it("flags unbound purchases and accepts a linked order without overriding subscription state", async () => {
+  const data = { ...sub, custom_field_data: undefined };
+  expect((await send(JSON.stringify({ type: "subscription.active", data }))).status).toBe(422);
+  await event("order.paid", { ...order, custom_field_data: { monday_account_id: "111555" }, product_id: sub.product_id, subscription_id: sub.id });
+  const account = env.POLAR_PURCHASES.getByName("account:111555");
+  expect(await account.accountTier("111555")).toBe("enterprise");
+  await event("subscription.updated", { ...data, status: "past_due" });
+  expect(await account.accountTier("111555")).toBeUndefined();
+});
+
+it("requires a signed account and denies the sandbox upgrade route in production", async () => {
+  const request = async (path: string, account_id?: string) => {
+    const jwt = await signMondayJwtHs256({ dat: { account_id, user_id: "9" }, exp: Math.floor(Date.now()/1000)+60 }, secret);
+    return worker.fetch(new Request("https://example.test/api/v1/" + path, {
+      method: path === "board" ? "GET" : "POST",
+      headers: { Authorization: "Bearer " + jwt, "X-Monday-Account-Id": "123456" },
+    }), { ...env, MONDAY_SIGNING_SECRET: secret }, createExecutionContext());
+  };
+  expect((await request("board")).status).toBe(401);
+  expect((await request("subscription", "123456")).status).toBe(403);
+});
+
+it("honors delayed lifecycle events even when a newer linked payment arrived first", async () => {
+  const linked = { ...order, product_id: sub.product_id, subscription_id: sub.id };
+  await event("order.paid", linked, "2026-01-03T00:00:00Z");
+  const end = Date.now() + 600000;
+  await event("subscription.updated", {
+    ...sub, cancel_at_period_end: true, ends_at: new Date(end).toISOString(),
+  }, "2026-01-01T00:00:00Z");
+  expect(await read(`subscription:${sub.id}`)).toMatchObject({ expiresAt: end });
+  await event("subscription.updated", { ...sub, status: "past_due" }, "2026-01-02T00:00:00Z");
+  await event("order.paid", linked, "2026-01-04T00:00:00Z");
+  expect(await read(`subscription:${sub.id}`)).toMatchObject({ state: "suspended" });
+});
+
+it("ignores foreign and stale native plans when resolving a production subscription", async () => {
+  await runInDurableObject(env.APPROVAL_BOARD_DO.getByName("native-check"), async (_, ctx) => {
+    const board = new ApprovalBoardDO(ctx, { ...env, MONDAY_SIGNING_SECRET: "fixture", MONDAY_API_TOKEN: "fixture" });
+    const account = "618432";
+    await board.setSubscriptionPlan(account, "enterprise", "monday_graphql");
+    const response = (id: string, paid: boolean) => Response.json({ data: {
+      me: { account: { id } }, app_subscription: paid ? [{ plan_id: "enterprise_monthly" }] : [],
+    } });
+    const spy = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(response("123", true))
+      .mockResolvedValueOnce(response(account, true))
+      .mockResolvedValueOnce(response(account, false));
+    try {
+      expect((await board.getSubscriptionState(account)).planId).toBe("free");
+      expect((await board.getSubscriptionState(account)).planId).toBe("enterprise");
+      expect((await board.getSubscriptionState(account)).planId).toBe("free");
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

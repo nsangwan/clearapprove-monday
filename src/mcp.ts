@@ -8,6 +8,7 @@ import {
 } from "./polar";
 import { dryRunRuleAST, evaluateRuleAST, summarizeStages, validateRuleAST } from "./rules/ast";
 import { buildSeedWorkflows, workflowsToSampleBoardItems } from "./shared/seed-data";
+import { PLAN_CATALOG } from "./shared/types";
 import type { RuleSetAST, SampleBoardItem } from "./shared/types";
 import { CLEARAPPROVE_APP_ID, CLEARAPPROVE_BASE_URL, SUPPORT_EMAIL } from "./ui/marketplace";
 
@@ -21,6 +22,17 @@ const MAX_MCP_BODY_BYTES = 128 * 1024;
 const MAX_PROMPT_LENGTH = 2_000;
 const MIN_PROMPT_LENGTH = 5;
 const MAX_ITEMS_PER_CALL = 50;
+
+const limits = {
+  deterministicMcpCalls: "unlimited on all plans",
+  maxItemsPerCall: MAX_ITEMS_PER_CALL,
+  maxPromptLength: MAX_PROMPT_LENGTH,
+  maxRequestBytes: MAX_MCP_BODY_BYTES,
+  workspace: Object.fromEntries((["free", "pro", "enterprise"] as const).map(tier => {
+    const { maxUsers, monthlyAiTokens } = PLAN_CATALOG[tier];
+    return [tier, { maxUsers: maxUsers === -1 ? "unlimited" : maxUsers, monthlyAiTokens }];
+  })),
+};
 
 const MCP_JSON_HEADERS: Readonly<Record<string, string>> = {
   "Content-Type": "application/json; charset=utf-8",
@@ -240,6 +252,8 @@ export function buildMcpServerCard(
       llmsTxt: `${origin}/llms.txt`,
     },
     pricing: {
+      activation: upgrade.activation,
+      limits,
       freeTier:
         "Free Starter ($0/mo) with unlimited deterministic approval AST compilation & evaluation MCP calls + 25,000 monthly Workers AI tokens",
       proPlan: "ClearApprove Pro ($19/mo)",
@@ -381,6 +395,7 @@ export async function handleMcpPostJsonRpc(
           message: `Request body exceeds ${MAX_MCP_BODY_BYTES} byte limit.`,
           data: {
             isError: true,
+            repairHint: { rule: "MCP_BODY_TOO_LARGE", recommendedAction: "Split items across requests under 128 KiB." },
             upgrade,
           },
         },
@@ -397,13 +412,6 @@ export async function handleMcpPostJsonRpc(
     }
     body = parsed;
   } catch {
-    emitOps(ctx, request, {
-      app: OPS_APP,
-      kind: "funnel",
-      stage: "mcp_call",
-      route: "/mcp",
-      context: "error:parse_error",
-    });
     return mcpJsonResponse(
       {
         jsonrpc: "2.0",
@@ -480,6 +488,7 @@ export async function handleMcpPostJsonRpc(
       jsonrpc: "2.0",
       id: rpcId,
       result: {
+        _meta: { upgrade, limits },
         protocolVersion: MCP_PROTOCOL_VERSION,
         capabilities: {
           tools: { listChanged: false },
@@ -524,6 +533,7 @@ export async function handleMcpPostJsonRpc(
       id: rpcId,
       result: {
         tools: MCP_TOOLS_CATALOG,
+        _meta: { upgrade, limits },
       },
     });
   }
@@ -533,15 +543,15 @@ export async function handleMcpPostJsonRpc(
     const toolName = typeof params.name === "string" ? params.name.trim() : "";
     const args = isPlainObject(params.arguments) ? params.arguments : {};
 
-    if (toolName === "compile_approval_rule") {
-      emitOps(ctx, request, {
-        app: OPS_APP,
-        kind: "funnel",
-        stage: "mcp_call",
-        route: "/mcp",
-        context: "tool:compile_approval_rule",
-      });
+    const recordSuccess = () => emitOps(ctx, request, {
+      app: OPS_APP,
+      kind: "funnel",
+      stage: "mcp_call",
+      route: "/mcp",
+      context: `tool:${toolName}`,
+    });
 
+    if (toolName === "compile_approval_rule") {
       const prompt = typeof args.prompt === "string" ? args.prompt.trim() : "";
       if (prompt.length < MIN_PROMPT_LENGTH || prompt.length > MAX_PROMPT_LENGTH) {
         return mcpJsonResponse({
@@ -682,7 +692,9 @@ export async function handleMcpPostJsonRpc(
             error: {
               code: -32603,
               message: `Internal compiler invariant failed: ${validation.errors.join("; ")}`,
-              data: { isError: true, upgrade },
+              data: { isError: true, upgrade, repairHint: {
+                rule: "MCP_COMPILE_FAILED", recommendedAction: "Simplify the policy and retry compile_approval_rule.",
+              } },
             },
           },
           500
@@ -691,6 +703,7 @@ export async function handleMcpPostJsonRpc(
 
       const proofTable = dryRunRuleAST(validation.ast, sampleItems);
       const changedCount = proofTable.filter((row) => row.changed).length;
+      recordSuccess();
       const structuredContent = {
         ast: validation.ast,
         validationPassed: true,
@@ -716,22 +729,12 @@ export async function handleMcpPostJsonRpc(
             },
           ],
           structuredContent,
-          _meta: {
-            upgrade,
-          },
+          _meta: { upgrade, limits },
         },
       });
     }
 
     if (toolName === "evaluate_approval_routing") {
-      emitOps(ctx, request, {
-        app: OPS_APP,
-        kind: "funnel",
-        stage: "mcp_call",
-        route: "/mcp",
-        context: "tool:evaluate_approval_routing",
-      });
-
       const hasAst = args.ast !== undefined;
       const hasPrompt = typeof args.prompt === "string" && args.prompt.trim().length > 0;
       const hasItem = args.item !== undefined;
@@ -862,7 +865,9 @@ export async function handleMcpPostJsonRpc(
               error: {
                 code: -32603,
                 message: `Internal compiler invariant failed: ${validation.errors.join("; ")}`,
-                data: { isError: true, upgrade },
+                data: { isError: true, upgrade, repairHint: {
+                rule: "MCP_COMPILE_FAILED", recommendedAction: "Simplify the policy and retry compile_approval_rule.",
+              } },
               },
             },
             500
@@ -897,6 +902,7 @@ export async function handleMcpPostJsonRpc(
 
         const evaluated = evaluateRuleAST(validatedAst, check.item);
         const stagesSummary = summarizeStages(evaluated.outcome.mode, evaluated.outcome.stages);
+        recordSuccess();
         const structuredContent = {
           ruleSource,
           validationPassed: true,
@@ -921,9 +927,7 @@ export async function handleMcpPostJsonRpc(
               },
             ],
             structuredContent,
-            _meta: {
-              upgrade,
-            },
+            _meta: { upgrade, limits },
           },
         });
       }
@@ -981,6 +985,7 @@ export async function handleMcpPostJsonRpc(
       }
 
       const proofTable = dryRunRuleAST(validatedAst, normalizedItems);
+      recordSuccess();
       const structuredContent = {
         ruleSource,
         validationPassed: true,
@@ -1002,9 +1007,7 @@ export async function handleMcpPostJsonRpc(
             },
           ],
           structuredContent,
-          _meta: {
-            upgrade,
-          },
+          _meta: { upgrade, limits },
         },
       });
     }
@@ -1044,6 +1047,9 @@ export async function handleMcpPostJsonRpc(
     id: rpcId,
     error: {
       code: -32601,
+      data: { isError: true, upgrade, repairHint: {
+        rule: "MCP_UNKNOWN_METHOD", recommendedAction: "Use tools/list, then tools/call with a listed tool name.",
+      } },
       message: `Method not found: '${method}'. Supported methods: initialize, notifications/initialized, ping, tools/list, tools/call.`,
     },
   });

@@ -431,17 +431,25 @@ export class ApprovalBoardDO extends DurableObject<Env> {
   }
 
   async getSubscriptionState(accountId: string): Promise<SubscriptionState> {
-    // Check live Monday monetization query if API token is present
+    // A shared API token only proves a native plan for its own account.
     if (this.env.MONDAY_API_TOKEN) {
       const liveSub = await fetchMondayAppSubscription({
         apiUrl: this.env.MONDAY_API_URL,
         apiToken: this.env.MONDAY_API_TOKEN,
       });
-      if (liveSub.liveFound && liveSub.planId) {
-        await this.setSubscriptionPlanInternal(accountId, liveSub.planId, "monday_graphql");
+      if (liveSub.liveFound && liveSub.accountId === accountId && liveSub.planId) {
+        return this.readSubscription(accountId, liveSub.planId);
       }
     }
 
+    return this.readSubscription(accountId);
+  }
+
+  private async readSubscription(accountId: string, nativePlan?: SubscriptionPlanId): Promise<SubscriptionState> {
+    const sandbox = !this.env.MONDAY_SIGNING_SECRET?.trim();
+    const tier = !sandbox && /^[1-9]\d{0,19}$/.test(accountId)
+      ? await this.env.POLAR_PURCHASES.getByName(`account:${accountId}`).accountTier(accountId)
+      : undefined;
     const rows = this.ctx.storage.sql
       .exec<{
         account_id: string;
@@ -452,34 +460,24 @@ export class ApprovalBoardDO extends DurableObject<Env> {
       }>("SELECT * FROM subscription_state WHERE account_id = ?", accountId)
       .toArray();
 
-    if (rows.length === 0) {
-      const now = new Date().toISOString();
-      this.ctx.storage.sql.exec(
-        `INSERT INTO subscription_state (account_id, plan_id, source, active_users_json, updated_at)
-         VALUES (?, 'pro', 'sandbox_toggle', '[]', ?)`,
-        accountId,
-        now
-      );
-      const def = PLAN_CATALOG.pro;
-      return {
-        accountId,
-        planId: "pro",
-        source: "sandbox_toggle",
-        activeUsers: [],
-        maxUsers: def.maxUsers,
-        monthlyAiTokens: def.monthlyAiTokens,
-        zeroHistoricalLockoutGuarantee: true,
-        updatedAt: now,
-      };
+    if (!rows.length) {
+      this.saveSubscriptionPlan(accountId, "pro", "sandbox_toggle");
+      return this.readSubscription(accountId, nativePlan);
     }
 
     const row = rows[0];
-    const def = PLAN_CATALOG[row.plan_id] ?? PLAN_CATALOG.free;
+    let source: SubscriptionState["source"] = nativePlan ? "monday_graphql" : sandbox ? row.source : "free";
+    let def = PLAN_CATALOG[nativePlan ?? (sandbox ? row.plan_id : "free")];
+    if (tier && PLAN_CATALOG[tier].monthlyAiTokens > def.monthlyAiTokens) {
+      def = PLAN_CATALOG[tier];
+      source = "polar";
+    }
+    const seats: string[] = JSON.parse(row.active_users_json);
     return {
       accountId: row.account_id,
       planId: def.planId,
-      source: row.source,
-      activeUsers: JSON.parse(row.active_users_json),
+      source,
+      activeUsers: def.maxUsers === -1 ? seats : seats.slice(0, def.maxUsers),
       maxUsers: def.maxUsers,
       monthlyAiTokens: def.monthlyAiTokens,
       zeroHistoricalLockoutGuarantee: true,
@@ -492,14 +490,17 @@ export class ApprovalBoardDO extends DurableObject<Env> {
     planId: SubscriptionPlanId,
     source: "monday_graphql" | "sandbox_toggle" = "sandbox_toggle"
   ): Promise<RpcOutcome<SubscriptionState>> {
-    return wrapDoRpc(() => this.setSubscriptionPlanInternal(accountId, planId, source));
+    return wrapDoRpc(() => {
+      this.saveSubscriptionPlan(accountId, planId, source);
+      return this.readSubscription(accountId);
+    });
   }
 
-  private async setSubscriptionPlanInternal(
+  private saveSubscriptionPlan(
     accountId: string,
     planId: SubscriptionPlanId,
     source: "monday_graphql" | "sandbox_toggle" = "sandbox_toggle"
-  ): Promise<SubscriptionState> {
+  ): void {
     if (!PLAN_CATALOG[planId]) {
       throw new ApprovalWorkflowError("INVALID_PLAN", `Unknown subscription plan "${planId}".`, 400);
     }
@@ -516,7 +517,6 @@ export class ApprovalBoardDO extends DurableObject<Env> {
       source,
       now
     );
-    return this.getSubscriptionState(accountId);
   }
 
   private enforceSeatLimitForMutation(
@@ -524,17 +524,23 @@ export class ApprovalBoardDO extends DurableObject<Env> {
     actorId: string
   ): void {
     if (sub.maxUsers === -1) return;
-    if (sub.activeUsers.includes(actorId)) return;
+    // Re-read and reserve synchronously after any plan lookup. On downgrade,
+    // retain the earliest seats within the current plan for new mutations.
+    const row = this.ctx.storage.sql.exec<{ active_users_json: string }>(
+      "SELECT active_users_json FROM subscription_state WHERE account_id = ?", sub.accountId
+    ).one();
+    const seats: string[] = JSON.parse(row.active_users_json).slice(0, sub.maxUsers);
+    if (seats.includes(actorId)) return;
 
-    if (sub.activeUsers.length >= sub.maxUsers) {
+    if (seats.length >= sub.maxUsers) {
       throw new ApprovalWorkflowError(
         "PLAN_SEAT_LIMIT_REACHED",
-        `Your "${PLAN_CATALOG[sub.planId].name}" plan includes up to ${sub.maxUsers} active decision/submission seats (${sub.activeUsers.length} currently active). Upgrade to Team ($19/mo) or Pro ($39/mo) to add seats — all historical approvals and SHA-256 audit CSV exports remain 100% unlocked.`,
+        `Your "${PLAN_CATALOG[sub.planId].name}" plan includes up to ${sub.maxUsers} active decision/submission seats (${seats.length} currently active). Upgrade to Team ($19/mo) or Pro ($39/mo) to add seats — all historical approvals and SHA-256 audit CSV exports remain 100% unlocked.`,
         402
       );
     }
 
-    const nextUsers = [...sub.activeUsers, actorId];
+    const nextUsers = [...seats, actorId];
     this.ctx.storage.sql.exec(
       "UPDATE subscription_state SET active_users_json = ?, updated_at = ? WHERE account_id = ?",
       JSON.stringify(nextUsers),

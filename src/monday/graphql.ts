@@ -42,6 +42,7 @@ export const MUTATION_CREATE_NOTIFICATION = `mutation ClearApproveSendApproverRe
 }`;
 
 export const QUERY_APP_SUBSCRIPTION = `query ClearApproveCheckMonetization {
+  me { account { id } }
   app_subscription {
     plan_id
     is_trial
@@ -264,11 +265,13 @@ export async function fetchMondayAppSubscription(
   config: MondayClientConfig
 ): Promise<{
   liveFound: boolean;
+  accountId?: string;
   planId?: SubscriptionPlanId;
   maxUnits?: number;
   isTrial?: boolean;
 }> {
   const res = await executeMondayGraphql<{
+    me?: { account?: { id?: string | number } };
     app_subscription?: Array<{
       plan_id: string;
       is_trial: boolean;
@@ -289,6 +292,7 @@ export async function fetchMondayAppSubscription(
 
   return {
     liveFound: true,
+    accountId: String(res.data?.me?.account?.id ?? ""),
     planId,
     maxUnits: sub.max_units,
     isTrial: sub.is_trial,

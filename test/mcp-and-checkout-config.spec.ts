@@ -485,3 +485,26 @@ describe("Polar Checkout Config, MCP Discovery & Stateless POST /mcp", () => {
     }
   });
 });
+
+it("routes checkout and Wise intake without cookies or caller-controlled destinations", async () => {
+  for (const plan of ["pro", "enterprise"] as const) {
+    const res = await callWorker(new Request("https://example.test/checkout/" + plan + "?url=https://example.org"));
+    expect(res.status).toBe(307);
+    expect(res.headers.get("Location")).toBe(resolveCheckoutConfig().checkout[plan]);
+    expect(res.headers.has("set-cookie")).toBe(false);
+  }
+  const wise = await callWorker(new Request(WISE_B2B_INVOICE_URL));
+  expect(await wise.text()).toContain("hello@pistacks.com");
+});
+
+it.each(["initialize", "tools/list"])("exposes workspace allowances separately from free MCP in %s", async method => {
+  const response = await callWorker(new Request("https://example.test/mcp", {
+    method: "POST", body: JSON.stringify({ jsonrpc: "2.0", method, id: 1 }),
+  }));
+  expect(await response.json()).toMatchObject({ result: { _meta: {
+    upgrade: { pro: { checkoutUrl: DEFAULT_POLAR_PRO_CHECKOUT_URL } },
+    limits: { maxItemsPerCall: 50, workspace: {
+      free: { monthlyAiTokens: 25000 }, pro: { maxUsers: 50 }, enterprise: { maxUsers: "unlimited" },
+    } },
+  } } });
+});

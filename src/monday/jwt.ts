@@ -236,8 +236,12 @@ export async function resolveRequestSession(
     const authHeader = request.headers.get("Authorization");
     const claims = await verifyMondayJwtHs256(authHeader, signingSecret.trim());
     const dat = claims.dat ?? {};
-    const accountId = String(dat.account_id ?? claims.accountId ?? headerAccount);
-    const userId = String(dat.user_id ?? claims.userId ?? headerUser);
+    const accountId = String(dat.account_id ?? claims.accountId ?? "");
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(accountId)) {
+      throw new MondayJwtError("MALFORMED_TOKEN", "A signed monday.com account ID is required.");
+    }
+    const userId = String(dat.user_id ?? claims.userId ?? "");
+    if (!userId) throw new MondayJwtError("MALFORMED_TOKEN", "A signed monday.com user ID is required.");
     const boardId = String(dat.board_id ?? claims.boardId ?? headerBoard);
     const itemId =
       dat.item_id !== undefined

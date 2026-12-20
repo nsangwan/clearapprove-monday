@@ -10,7 +10,7 @@ import {
   handleMcpServerCardResponse,
 } from "./mcp";
 import { MondayJwtError, resolveRequestSession } from "./monday/jwt";
-import { resolveCheckoutConfig } from "./polar";
+import { activationInstructions, resolveCheckoutConfig } from "./polar";
 import { ApprovalWorkflowError, unwrapDoRpc } from "./shared/rpc";
 import type {
   ApprovalItemWorkflow,
@@ -20,7 +20,7 @@ import type {
   SubscriptionPlanId,
 } from "./shared/types";
 import { CLIENT_BUNDLE_ETAG, CLIENT_BUNDLE_JS } from "./ui/client-bundle.generated";
-import { buildLlmsTxt, buildRobotsTxt, buildSitemapXml } from "./ui/marketplace";
+import { SUPPORT_EMAIL, buildLlmsTxt, buildRobotsTxt, buildSitemapXml } from "./ui/marketplace";
 import {
   renderDemoVideoPage,
   renderHowToUsePage,
@@ -86,6 +86,18 @@ const router = {
     try {
       // --- Static & Marketplace HTML Routes ---
       if (request.method === "GET") {
+        if (pathname === "/" && url.searchParams.get("upgrade") === "wise") {
+          return new Response(
+            `ClearApprove Wise B2B invoice request\nEmail ${SUPPORT_EMAIL} with subject "ClearApprove Wise invoice". Include your legal company name, billing country, monday.com account ID and requested plan (Pro or Enterprise). Do not send payment credentials.\n`,
+            { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } }
+          );
+        }
+        if (pathname === "/checkout/pro" || pathname === "/checkout/enterprise") {
+          const { checkout } = resolveCheckoutConfig(env);
+          const target = pathname === "/checkout/pro" ? checkout.pro : checkout.enterprise;
+          if (!target) return jsonResponse({ error: "Checkout unavailable" }, 503);
+          return new Response(null, { status: 307, headers: { Location: target, "Cache-Control": "no-store" } });
+        }
         if (pathname === "/") {
           return htmlResponse(renderWorkspacePage("overview"));
         }
@@ -142,7 +154,7 @@ const router = {
           });
         }
         if (pathname === "/llms.txt") {
-          return new Response(buildLlmsTxt(resolveCheckoutConfig(env).checkout), {
+          return new Response(buildLlmsTxt(resolveCheckoutConfig(env).checkout, activationInstructions(env)), {
             headers: {
               "Content-Type": "text/plain; charset=utf-8",
               "Cache-Control": "public, max-age=3600",
@@ -225,7 +237,7 @@ const router = {
               boardId,
               itemId: String(eventObj.pulseId),
               itemName: String(eventObj.pulseName ?? `Monday Item #${eventObj.pulseId}`),
-              actorId: String(eventObj.userId ?? session.userId),
+              actorId: session.authMode === "monday_jwt" ? session.userId : String(eventObj.userId ?? session.userId),
               actorName: session.userName,
               amountCents: 250_000,
               budgetCents: 300_000,
@@ -384,7 +396,7 @@ const router = {
             saveRule?: boolean;
             preferDeterministicOnly?: boolean;
           };
-          const accountId = body.accountId ?? session.accountId;
+          const accountId = session.authMode === "monday_jwt" ? session.accountId : body.accountId ?? session.accountId;
           const boardId = body.boardId ?? session.boardId;
           const stub = getBoardStub(env, accountId, boardId);
           const compiled = await unwrapDoRpc(
@@ -443,7 +455,7 @@ const router = {
             );
           }
 
-          const accountId = body.accountId ?? session.accountId;
+          const accountId = session.authMode === "monday_jwt" ? session.accountId : body.accountId ?? session.accountId;
           const boardId = body.boardId ?? session.boardId;
           const normalizedColumns: BoardColumnsForVerification | undefined =
             body.columns ??
@@ -521,6 +533,7 @@ const router = {
         }
 
         if (pathname === "/api/v1/subscription" && request.method === "POST") {
+          if (session.authMode !== "sandbox") return jsonResponse({ error: "Sandbox only" }, 403);
           const body = (await request.json()) as { planId: SubscriptionPlanId };
           const stub = getBoardStub(env, session.accountId, session.boardId);
           const sub = await unwrapDoRpc(

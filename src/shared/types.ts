@@ -358,7 +358,7 @@ export interface MondaySyncLogEntry {
 export interface SubscriptionState {
   accountId: string;
   planId: SubscriptionPlanId;
-  source: "monday_graphql" | "sandbox_toggle";
+  source: "monday_graphql" | "sandbox_toggle" | "polar" | "free";
   activeUsers: string[];
   maxUsers: number;
   monthlyAiTokens: number;

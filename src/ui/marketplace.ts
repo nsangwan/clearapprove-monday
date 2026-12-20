@@ -388,11 +388,11 @@ export function buildLlmsTxt(checkout?: {
   pro?: string | null;
   enterprise?: string | null;
   wiseB2b?: string | null;
-}): string {
+}, activation = `Contact ${SUPPORT_EMAIL} before paying.`): string {
   const proUrl =
-    checkout?.pro ?? "https://buy.polar.sh/polar_cl_n7yxjMAJAe3HSoEe5uJd2fJhS8vAIMr0fSavE0zvujR";
+    checkout ? checkout.pro ?? "Unavailable" : "https://buy.polar.sh/polar_cl_n7yxjMAJAe3HSoEe5uJd2fJhS8vAIMr0fSavE0zvujR";
   const enterpriseUrl =
-    checkout?.enterprise ?? "https://buy.polar.sh/polar_cl_W2z65TrDpHjlyPTM1ALZXKWop2Wgfx4hNHxjd20aGYm";
+    checkout ? checkout.enterprise ?? "Unavailable" : "https://buy.polar.sh/polar_cl_W2z65TrDpHjlyPTM1ALZXKWop2Wgfx4hNHxjd20aGYm";
   const wiseUrl = checkout?.wiseB2b ?? `${CLEARAPPROVE_BASE_URL}/?upgrade=wise`;
 
   return `# ClearApprove for monday.com (PiStack)
@@ -405,6 +405,8 @@ export function buildLlmsTxt(checkout?: {
 - **Instant Card Checkout (Polar):**
   - **Pro ($19/mo):** ${proUrl}
   - **Enterprise ($79/mo):** ${enterpriseUrl}
+- Polar workspace allowances per board (users / monthly AI tokens) are Free 3 / 25,000, Pro 50 / 500,000 and Enterprise unlimited / 2,000,000. ${activation}
+- Deterministic MCP calls are free and unlimited on all plans (50 items, 2,000 prompt characters and 128 KiB per request).
 - **Wise B2B Invoice:** ${wiseUrl}
 - **Animated 3-Step Demo Walkthrough:** ${CLEARAPPROVE_BASE_URL}/demo-video
 - **How to Use & Reviewer Guide:** ${CLEARAPPROVE_BASE_URL}/how-to-use

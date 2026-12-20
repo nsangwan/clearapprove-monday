@@ -1,4 +1,4 @@
-import { CLEARAPPROVE_BASE_URL } from "./ui/marketplace";
+import { CLEARAPPROVE_BASE_URL, SUPPORT_EMAIL } from "./ui/marketplace";
 
 export const DEFAULT_POLAR_PRO_CHECKOUT_URL =
   "https://buy.polar.sh/polar_cl_n7yxjMAJAe3HSoEe5uJd2fJhS8vAIMr0fSavE0zvujR";
@@ -14,6 +14,7 @@ export type BillingCurrency = (typeof BILLING_CURRENCIES)[number];
 const ALLOWED_POLAR_HOSTS = new Set(["buy.polar.sh", "sandbox.polar.sh"]);
 
 export interface PolarEnvBindings {
+  POLAR_WEBHOOK_SECRET?: string;
   POLAR_CHECKOUT_PRO_URL?: string;
   POLAR_CHECKOUT_ENTERPRISE_URL?: string;
   POLAR_CHECKOUT_URL?: string;
@@ -41,6 +42,7 @@ export interface CheckoutConfigResponse {
 }
 
 export interface UpgradeMetadata {
+  activation: string;
   pro: {
     name: string;
     price: string;
@@ -124,12 +126,19 @@ export function resolveCheckoutConfig(env?: PolarEnvBindings): CheckoutConfigRes
   };
 }
 
+export function activationInstructions(env?: PolarEnvBindings) {
+  return env?.POLAR_WEBHOOK_SECRET?.trim()
+    ? `Enter your numeric monday.com account ID at Polar checkout and reload the signed-in board after payment. If the field is missing, contact ${SUPPORT_EMAIL} before paying.`
+    : `Automatic activation is unavailable. Contact ${SUPPORT_EMAIL} with your monday.com account ID before paying.`;
+}
+
 export function buildUpgradeMetadata(
   env?: PolarEnvBindings,
   origin = CLEARAPPROVE_BASE_URL
 ): UpgradeMetadata {
   const config = resolveCheckoutConfig(env);
   return {
+    activation: activationInstructions(env),
     pro: {
       name: "ClearApprove Pro",
       price: "$19/mo",

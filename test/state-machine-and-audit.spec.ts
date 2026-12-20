@@ -425,3 +425,24 @@ describe("ApprovalBoardDO State Machine, Tamper-Evident Audit & Zero Lockout", (
     ).toBe(true);
   });
 });
+
+it("serializes final-seat admission and limits existing users after downgrade", async () => {
+  const stub = env.APPROVAL_BOARD_DO.getByName("downgrade-seats");
+  const accountId = "seat-test";
+  const boardId = "seat-board";
+  await stub.ensureSeeded(accountId, boardId);
+  const create = (actorId: string) => unwrapDoRpc(stub.createWorkflow({
+    accountId, boardId, itemId: crypto.randomUUID(), itemName: "Seat check",
+    actorId, actorName: actorId, amountCents: 100, budgetCents: 200,
+  }));
+  await unwrapDoRpc(stub.setSubscriptionPlan(accountId, "free"));
+  await create("one");
+  await create("two");
+  const results = await Promise.allSettled([create("three"), create("four")]);
+  expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+  await unwrapDoRpc(stub.setSubscriptionPlan(accountId, "pro"));
+  await create("five");
+  await unwrapDoRpc(stub.setSubscriptionPlan(accountId, "free"));
+  await expect(create("five")).rejects.toThrow(/includes up to 3/);
+  await create("one");
+});
