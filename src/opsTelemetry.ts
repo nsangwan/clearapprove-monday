@@ -233,6 +233,21 @@ export function shouldSkipOpsFetch(request?: Request): boolean {
   return false;
 }
 
+// A verified payment is a conversion even though Polar sends it server-side.
+export async function reportPaidCheckout(tier: "pro" | "enterprise") {
+  if (shouldSkipOpsFetch()) return;
+  const response = await fetch(OPS_INGEST_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(5000),
+    body: JSON.stringify({
+      app: OPS_APP, kind: "funnel", stage: "checkout_paid", route: "/api/webhooks/polar",
+      context: tier, isBot: false,
+    }),
+  });
+  if (!response.ok) throw new Error("Checkout telemetry unavailable");
+}
+
 export async function reportOps(event: OpsEventPayload, request?: Request): Promise<void> {
   if (shouldSkipOpsFetch(request)) return;
   try {

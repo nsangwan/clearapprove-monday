@@ -65,6 +65,7 @@ export const MCP_TOOLS_CATALOG = [
         },
         sampleItems: {
           type: "array",
+          minItems: 1,
           maxItems: MAX_ITEMS_PER_CALL,
           description:
             "Optional board items to dry-run against the compiled AST. Omit to run against ClearApprove's built-in 5-item monday.com reference board.",
@@ -97,6 +98,10 @@ export const MCP_TOOLS_CATALOG = [
     inputSchema: {
       type: "object",
       additionalProperties: false,
+      allOf: [
+        { oneOf: [{ required: ["ast"] }, { required: ["prompt"] }] },
+        { oneOf: [{ required: ["item"] }, { required: ["items"] }] },
+      ],
       properties: {
         ast: {
           type: "object",
@@ -284,8 +289,9 @@ export function handleMcpManifestResponse(origin = CLEARAPPROVE_BASE_URL): Respo
   });
 }
 
-export function handleMcpGetDiscovery(origin = CLEARAPPROVE_BASE_URL): Response {
+export function handleMcpGetDiscovery(origin = CLEARAPPROVE_BASE_URL, env?: PolarEnvBindings): Response {
   return mcpJsonResponse({
+    _meta: { upgrade: buildUpgradeMetadata(env, origin), limits },
     name: MCP_SERVER_NAME,
     registryName: "io.github.nsangwan/clearapprove",
     version: MCP_SERVER_VERSION,
@@ -322,6 +328,15 @@ function normalizeSampleBoardItem(
   }
   if (!department) return { ok: false, error: `${path}.department must be a non-empty string.` };
   if (!vendorTier) return { ok: false, error: `${path}.vendorTier must be a non-empty string.` };
+
+  if (raw.budget !== undefined && !Number.isFinite(raw.budget)) {
+    return { ok: false, error: `${path}.budget must be a finite number.` };
+  }
+  for (const field of ["currency", "category", "priority", "dueDate", "counterparty", "currentStagesSummary"]) {
+    if (raw[field] !== undefined && typeof raw[field] !== "string") {
+      return { ok: false, error: `${path}.${field} must be a string.` };
+    }
+  }
 
   const budget =
     typeof raw.budget === "number" && Number.isFinite(raw.budget) ? raw.budget : amount;
@@ -477,13 +492,6 @@ export async function handleMcpPostJsonRpc(
   }
 
   if (method === "initialize") {
-    emitOps(ctx, request, {
-      app: OPS_APP,
-      kind: "funnel",
-      stage: "mcp_call",
-      route: "/mcp",
-      context: "method:initialize",
-    });
     return mcpJsonResponse({
       jsonrpc: "2.0",
       id: rpcId,
@@ -521,13 +529,6 @@ export async function handleMcpPostJsonRpc(
   }
 
   if (method === "tools/list") {
-    emitOps(ctx, request, {
-      app: OPS_APP,
-      kind: "funnel",
-      stage: "mcp_call",
-      route: "/mcp",
-      context: "method:tools/list",
-    });
     return mcpJsonResponse({
       jsonrpc: "2.0",
       id: rpcId,
@@ -542,6 +543,20 @@ export async function handleMcpPostJsonRpc(
     const params = isPlainObject(body.params) ? body.params : {};
     const toolName = typeof params.name === "string" ? params.name.trim() : "";
     const args = isPlainObject(params.arguments) ? params.arguments : {};
+
+    const tool = MCP_TOOLS_CATALOG.find(entry => entry.name === toolName);
+    if (tool && Object.keys(args).some(key => !Object.hasOwn(tool.inputSchema.properties, key))) {
+      return mcpJsonResponse({
+        jsonrpc: "2.0", id: rpcId,
+        error: {
+          code: -32602, message: "Unexpected tool argument.",
+          data: { isError: true, upgrade, repairHint: {
+            rule: "MCP_UNKNOWN_ARGUMENT",
+            recommendedAction: `Use only these arguments: ${Object.keys(tool.inputSchema.properties).join(", ")}.`,
+          } },
+        },
+      });
+    }
 
     const recordSuccess = () => emitOps(ctx, request, {
       app: OPS_APP,
@@ -716,6 +731,7 @@ export async function handleMcpPostJsonRpc(
           reroutedItems: changedCount,
         },
         upgrade,
+        limits,
       };
 
       return mcpJsonResponse({
@@ -761,7 +777,7 @@ export async function handleMcpPostJsonRpc(
         },
       };
 
-      if (!hasAst && !hasPrompt) {
+      if ((!hasAst && !hasPrompt) || (hasAst && args.prompt !== undefined)) {
         return mcpJsonResponse({
           jsonrpc: "2.0",
           id: rpcId,
@@ -783,7 +799,7 @@ export async function handleMcpPostJsonRpc(
         });
       }
 
-      if (!hasItem && !hasItems) {
+      if (hasItem === hasItems) {
         return mcpJsonResponse({
           jsonrpc: "2.0",
           id: rpcId,
@@ -914,6 +930,7 @@ export async function handleMcpPostJsonRpc(
           outcome: evaluated.outcome,
           stagesSummary,
           upgrade,
+          limits,
         };
 
         return mcpJsonResponse({
@@ -994,6 +1011,7 @@ export async function handleMcpPostJsonRpc(
         reroutedCount: proofTable.filter((r) => r.changed).length,
         proofTable,
         upgrade,
+        limits,
       };
 
       return mcpJsonResponse({

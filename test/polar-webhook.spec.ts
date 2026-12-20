@@ -1,5 +1,6 @@
+import * as telemetry from "../src/opsTelemetry";
 import { env } from "cloudflare:workers";
-import { createExecutionContext, runInDurableObject } from "cloudflare:test";
+import { createExecutionContext, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { beforeEach, expect, it, vi } from "vitest";
 import { ApprovalBoardDO } from "../src/do/ApprovalBoardDO";
 import { signMondayJwtHs256 } from "../src/monday/jwt";
@@ -255,4 +256,24 @@ it("ignores foreign and stale native plans when resolving a production subscript
       spy.mockRestore();
     }
   });
+});
+
+it("reports each signed initial paid checkout once, excluding renewals and free orders", async () => {
+  const paid = { ...order, paid: true, status: "paid", total_amount: 1900, billing_reason: "subscription_create" };
+  const payment = env.POLAR_PURCHASES.getByName(`payment:${paid.id}`);
+  await event("order.paid", { ...paid, total_amount: 0 });
+  await event("order.paid", { ...paid, billing_reason: "subscription_cycle" });
+  expect(await runDurableObjectAlarm(payment)).toBe(false);
+  const spy = vi.spyOn(telemetry, "reportPaidCheckout").mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue(undefined);
+  try {
+    await Promise.all([event("order.paid", paid), event("order.paid", paid)]);
+    expect(await runDurableObjectAlarm(payment)).toBe(true);
+    expect(await runDurableObjectAlarm(payment)).toBe(true);
+    await event("order.paid", paid);
+    expect(await runDurableObjectAlarm(payment)).toBe(false);
+    expect(spy.mock.calls).toEqual([["pro"], ["pro"]]);
+  } finally {
+    spy.mockRestore();
+  }
 });

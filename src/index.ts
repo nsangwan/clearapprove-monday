@@ -74,7 +74,7 @@ function getBoardStub(env: Env, accountId: string, boardId: string) {
 }
 
 const router = {
-  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext, head = false): Promise<Response> {
     const startMs = Date.now();
     const url = new URL(request.url);
     const { pathname } = url;
@@ -96,6 +96,13 @@ const router = {
           const { checkout } = resolveCheckoutConfig(env);
           const target = pathname === "/checkout/pro" ? checkout.pro : checkout.enterprise;
           if (!target) return jsonResponse({ error: "Checkout unavailable" }, 503);
+          const purpose = request.headers.get("Sec-Purpose") ?? request.headers.get("Purpose") ?? "";
+          if (!head && !/prefetch|prerender/i.test(purpose)) {
+            emitOps(ctx, request, {
+              app: OPS_APP, kind: "funnel", stage: "upgrade_click", route: pathname,
+              context: "polar_redirect",
+            });
+          }
           return new Response(null, { status: 307, headers: { Location: target, "Cache-Control": "no-store" } });
         }
         if (pathname === "/") {
@@ -169,7 +176,7 @@ const router = {
           return handleMcpManifestResponse();
         }
         if (pathname === "/mcp") {
-          return handleMcpGetDiscovery();
+          return handleMcpGetDiscovery(undefined, env);
         }
         if (pathname === "/styles.css") {
           return new Response(APP_STYLES_CSS, {
@@ -667,7 +674,7 @@ export default {
       return router.fetch(request, env, ctx);
     }
 
-    const response = await router.fetch(new Request(request, { method: "GET" }), env, ctx);
+    const response = await router.fetch(new Request(request, { method: "GET" }), env, ctx, true);
     return new Response(null, response);
   },
 } satisfies ExportedHandler<Env>;

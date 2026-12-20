@@ -508,3 +508,54 @@ it.each(["initialize", "tools/list"])("exposes workspace allowances separately f
     } },
   } } });
 });
+
+it("does not count discovery or schema-invalid arguments as tool runs", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("ok"));
+  try {
+    const url = "https://example.test/mcp";
+    const headers = { "x-ops-telemetry-test": "1" };
+    const discovery = await callWorker(new Request(url, { headers }));
+    expect(await discovery.json()).toMatchObject({ _meta: {
+      upgrade: { pro: { startUrl: "https://clearapprove.pistacks.com/checkout/pro" } },
+      limits: { workspace: { free: { maxUsers: 3 } } },
+    } });
+    const item = { itemId: "1", itemName: "Paper", amount: 12, department: "IT", vendorTier: "New" };
+    for (const [method, name, args] of [
+      ["initialize"], ["tools/list"],
+      ["tools/call", "compile_approval_rule", { sampleItems: "invalid" }],
+      ["tools/call", "compile_approval_rule", { sampleItem: [item] }],
+      ["tools/call", "evaluate_approval_routing", { item, items: [] }],
+      ["tools/call", "evaluate_approval_routing", { item: { ...item, budget: "12" } }],
+    ] as const) {
+      const response = await callWorker(new Request(url, {
+        method: "POST", headers, body: JSON.stringify({
+          jsonrpc: "2.0", id: 1, method, params: { name, arguments: { prompt: SPEC_POLICY_PROMPT, ...args } },
+        }),
+      }));
+      if (name) expect(await response.json()).toMatchObject({
+        error: { code: -32602, data: { repairHint: { recommendedAction: expect.any(String) } } },
+      });
+    }
+    expect(spy).not.toHaveBeenCalled();
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it("counts checkout GET redirects once and excludes HEAD and prefetch", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("ok"));
+  try {
+    for (const [method, purpose] of [["HEAD", ""], ["GET", "prefetch"], ["GET", ""]]) {
+      const response = await callWorker(new Request("https://example.test/checkout/pro", {
+        method, headers: { "x-ops-telemetry-test": "1", "Sec-Purpose": purpose },
+      }));
+      expect(response.status).toBe(307);
+    }
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(spy.mock.calls[0][1]?.body))).toMatchObject({
+      stage: "upgrade_click", route: "/checkout/pro",
+    });
+  } finally {
+    spy.mockRestore();
+  }
+});

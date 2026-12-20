@@ -1,3 +1,4 @@
+import { reportPaidCheckout } from "./opsTelemetry";
 import { DurableObject } from "cloudflare:workers";
 import { DEFAULT_POLAR_ENTERPRISE_CHECKOUT_URL, DEFAULT_POLAR_PRO_CHECKOUT_URL } from "./polar";
 
@@ -162,8 +163,38 @@ export class PolarPurchase extends DurableObject<Env> {
     );
   }
 
+  // Use a separate object per order so reporting retries never replace a
+  // subscription expiry alarm. Polar may redeliver with a new webhook ID.
+  async queuePayment(tier: Entitlement["tier"]) {
+    await this.ctx.blockConcurrencyWhile(async () => {
+      const storage = this.ctx.storage;
+      if (await storage.get("reported")) return;
+      await storage.put("payment", tier);
+      await storage.setAlarm(Date.now() + 5000);
+    });
+  }
+
   async alarm() {
     await this.ctx.blockConcurrencyWhile(async () => {
+      const tier = await this.ctx.storage.get<Entitlement["tier"]>("payment");
+      if (tier) {
+        if (!await this.ctx.storage.get("reported")) {
+          try {
+            await reportPaidCheckout(tier);
+          } catch {
+            const attempts = (await this.ctx.storage.get<number>("attempts")) ?? 0;
+            if (attempts < 6) {
+              await this.ctx.storage.put("attempts", attempts + 1);
+              await this.ctx.storage.setAlarm(Date.now() + 30000 * 2 ** attempts);
+            } else {
+              console.error("Checkout telemetry retries exhausted");
+            }
+            return;
+          }
+          await this.ctx.storage.put("reported", true);
+        }
+        return;
+      }
       await flushPurchase(this.ctx.storage, this.env.POLAR_ENTITLEMENTS, this.env.POLAR_PURCHASES);
     });
   }
@@ -287,6 +318,11 @@ export async function handlePolarWebhook(request: Request, env: Env) {
       customerId: identifier(data.customer_id ?? customer.id),
       orderId: order ? id : undefined,
     });
+    if (ok && type === "order.paid" && data.paid === true && data.status === "paid" &&
+        typeof data.total_amount === "number" && data.total_amount > 0 &&
+        (data.billing_reason === "purchase" || data.billing_reason === "subscription_create")) {
+      await env.POLAR_PURCHASES.getByName(`payment:${id}`).queuePayment(plan.tier);
+    }
     if (ok === "unbound") return reply(422);
     return reply(ok ? 200 : 503);
   } catch {

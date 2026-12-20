@@ -42,18 +42,21 @@ export interface CheckoutConfigResponse {
 }
 
 export interface UpgradeMetadata {
+  guidance: string;
   activation: string;
   pro: {
     name: string;
     price: string;
     priceUsdMonthly: number;
     checkoutUrl: string | null;
+    startUrl: string | null;
   };
   enterprise: {
     name: string;
     price: string;
     priceUsdMonthly: number;
     checkoutUrl: string | null;
+    startUrl: string | null;
   };
   wiseB2b: {
     name: string;
@@ -138,18 +141,21 @@ export function buildUpgradeMetadata(
 ): UpgradeMetadata {
   const config = resolveCheckoutConfig(env);
   return {
+    guidance: "Deterministic MCP calls are free. For more monday.com users or monthly AI tokens, review activation before opening a plan’s startUrl.",
     activation: activationInstructions(env),
     pro: {
       name: "ClearApprove Pro",
       price: "$19/mo",
       priceUsdMonthly: 19,
       checkoutUrl: config.checkout.pro,
+      startUrl: config.checkout.pro ? `${origin}/checkout/pro` : null,
     },
     enterprise: {
       name: "ClearApprove Enterprise",
       price: "$79/mo",
       priceUsdMonthly: 79,
       checkoutUrl: config.checkout.enterprise,
+      startUrl: config.checkout.enterprise ? `${origin}/checkout/enterprise` : null,
     },
     wiseB2b: {
       name: "Wise B2B Invoice",
