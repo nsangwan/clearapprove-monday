@@ -24,8 +24,12 @@
     "binding": "AI",
     "remote": true
   },
+  "kv_namespaces": [
+    { "binding": "POLAR_ENTITLEMENTS", "id": "e57c1ff4c77f4a9bb280f2bd5bfc641e" }
+  ],
   "durable_objects": {
     "bindings": [
+      { "name": "POLAR_PURCHASES", "class_name": "PolarPurchase" },
       {
         "name": "APPROVAL_BOARD_DO",
         "class_name": "ApprovalBoardDO"
@@ -36,7 +40,8 @@
     {
       "tag": "v1",
       "new_sqlite_classes": ["ApprovalBoardDO"]
-    }
+    },
+    { "tag": "v2", "new_sqlite_classes": ["PolarPurchase"] }
   ],
   "vars": {
     "INDEXNOW_KEY": "b6a5f17afa597c5df6d1c07f5b063228",
@@ -44,6 +49,8 @@
     "APP_VERSION": "1.0.0",
     "MONDAY_API_URL": "https://api.monday.com/v2",
     "AI_MODEL_ID": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    "POLAR_PRODUCT_PRO_ID": "9ee5a10a-42c9-40c4-9239-38ccae8b8c4e",
+    "POLAR_PRODUCT_ENTERPRISE_ID": "f7e4b1b5-64c8-42da-8fae-adbf2da191eb",
     "POLAR_CHECKOUT_PRO_URL": "https://buy.polar.sh/polar_cl_n7yxjMAJAe3HSoEe5uJd2fJhS8vAIMr0fSavE0zvujR",
     "POLAR_CHECKOUT_ENTERPRISE_URL": "https://buy.polar.sh/polar_cl_W2z65TrDpHjlyPTM1ALZXKWop2Wgfx4hNHxjd20aGYm"
   }

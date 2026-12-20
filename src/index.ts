@@ -1,3 +1,5 @@
+import { handlePolarWebhook } from "./polarWebhook";
+export { PolarPurchase } from "./polarWebhook";
 import manifestJson from "../monday-app-manifest.json";
 import { ApprovalBoardDO } from "./do/ApprovalBoardDO";
 import type { BoardColumnsForVerification } from "./ai/verify-attachment";
@@ -179,7 +181,7 @@ const router = {
         if (pathname === "/monday-app-manifest.json") {
           return jsonResponse(manifestJson);
         }
-        if (pathname === "/api/v1/health") {
+        if (pathname === "/health" || pathname === "/api/v1/health") {
           return jsonResponse({
             status: "ok",
             app: env.APP_NAME,
@@ -645,6 +647,9 @@ const router = {
 
 export default {
   async fetch(request, env, ctx) {
+    if (new URL(request.url).pathname === "/api/webhooks/polar") {
+      return handlePolarWebhook(request, env);
+    }
     if (request.method !== "HEAD") {
       return router.fetch(request, env, ctx);
     }
