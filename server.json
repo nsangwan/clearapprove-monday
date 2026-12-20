@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.nsangwan/clearapprove-monday",
+  "title": "ClearApprove",
+  "description": "Deterministic multi-stage approval routing AST compiler and evaluator for monday.com workspaces.",
+  "version": "1.0.0",
+  "websiteUrl": "https://clearapprove.pistacks.com",
+  "repository": {
+    "url": "https://github.com/nsangwan/clearapprove-monday",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://clearapprove.pistacks.com/mcp"
+    }
+  ]
+}
