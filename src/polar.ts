@@ -22,20 +22,20 @@ export interface PolarEnvBindings {
 
 export interface CheckoutConfigResponse {
   checkout: {
-    pro: string | null;
-    enterprise: string | null;
+    pro: string;
+    enterprise: string;
     wiseB2b: string;
   };
   plans: {
     pro: {
       name: string;
       priceUsdMonthly: number;
-      checkoutUrl: string | null;
+      checkoutUrl: string;
     };
     enterprise: {
       name: string;
       priceUsdMonthly: number;
-      checkoutUrl: string | null;
+      checkoutUrl: string;
     };
   };
   currencies: BillingCurrency[];
@@ -48,15 +48,15 @@ export interface UpgradeMetadata {
     name: string;
     price: string;
     priceUsdMonthly: number;
-    checkoutUrl: string | null;
-    startUrl: string | null;
+    checkoutUrl: string;
+    startUrl: string;
   };
   enterprise: {
     name: string;
     price: string;
     priceUsdMonthly: number;
-    checkoutUrl: string | null;
-    startUrl: string | null;
+    checkoutUrl: string;
+    startUrl: string;
   };
   wiseB2b: {
     name: string;
@@ -87,31 +87,21 @@ export function validatePolarCheckoutUrl(value?: string | null): string | null {
   }
 }
 
-export function resolvePolarProCheckoutUrl(env?: PolarEnvBindings): string | null {
-  const explicitRaw = env?.POLAR_CHECKOUT_PRO_URL?.trim() || env?.POLAR_CHECKOUT_URL?.trim();
-  if (explicitRaw) {
-    return validatePolarCheckoutUrl(explicitRaw);
-  }
-  return DEFAULT_POLAR_PRO_CHECKOUT_URL;
+export function checkoutTarget(env: PolarEnvBindings, plan: "pro" | "enterprise") {
+  return validatePolarCheckoutUrl(plan === "pro"
+    ? env.POLAR_CHECKOUT_PRO_URL?.trim() || env.POLAR_CHECKOUT_URL
+    : env.POLAR_CHECKOUT_ENTERPRISE_URL);
 }
 
-export function resolvePolarEnterpriseCheckoutUrl(env?: PolarEnvBindings): string | null {
-  const explicitRaw = env?.POLAR_CHECKOUT_ENTERPRISE_URL?.trim();
-  if (explicitRaw) {
-    return validatePolarCheckoutUrl(explicitRaw);
-  }
-  return DEFAULT_POLAR_ENTERPRISE_CHECKOUT_URL;
-}
-
-export function resolveCheckoutConfig(env?: PolarEnvBindings): CheckoutConfigResponse {
-  const pro = resolvePolarProCheckoutUrl(env);
-  const enterprise = resolvePolarEnterpriseCheckoutUrl(env);
+export function resolveCheckoutConfig(origin = CLEARAPPROVE_BASE_URL): CheckoutConfigResponse {
+  const pro = `${origin}/checkout/pro`;
+  const enterprise = `${origin}/checkout/enterprise`;
 
   return {
     checkout: {
       pro,
       enterprise,
-      wiseB2b: WISE_B2B_INVOICE_URL,
+      wiseB2b: `${origin}/?upgrade=wise`,
     },
     plans: {
       pro: {
@@ -139,7 +129,7 @@ export function buildUpgradeMetadata(
   env?: PolarEnvBindings,
   origin = CLEARAPPROVE_BASE_URL
 ): UpgradeMetadata {
-  const config = resolveCheckoutConfig(env);
+  const config = resolveCheckoutConfig(origin);
   return {
     guidance: "Deterministic MCP calls are free. For more monday.com users or monthly AI tokens, review activation before opening a plan’s startUrl.",
     activation: activationInstructions(env),
@@ -148,14 +138,14 @@ export function buildUpgradeMetadata(
       price: "$19/mo",
       priceUsdMonthly: 19,
       checkoutUrl: config.checkout.pro,
-      startUrl: config.checkout.pro ? `${origin}/checkout/pro` : null,
+      startUrl: config.checkout.pro,
     },
     enterprise: {
       name: "ClearApprove Enterprise",
       price: "$79/mo",
       priceUsdMonthly: 79,
       checkoutUrl: config.checkout.enterprise,
-      startUrl: config.checkout.enterprise ? `${origin}/checkout/enterprise` : null,
+      startUrl: config.checkout.enterprise,
     },
     wiseB2b: {
       name: "Wise B2B Invoice",

@@ -1,3 +1,4 @@
+import { fetchWithoutRedirect } from "../fetchWithoutRedirect";
 import type { MondaySyncLogEntry, SubscriptionPlanId } from "../shared/types";
 
 export const DEFAULT_MONDAY_API_URL = "https://api.monday.com/v2";
@@ -65,7 +66,7 @@ async function executeMondayGraphql<TData>(
   const endpoint = config.apiUrl ?? DEFAULT_MONDAY_API_URL;
 
   try {
-    const response = await fetchFn(endpoint, {
+    const response = await fetchWithoutRedirect(endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -73,7 +74,7 @@ async function executeMondayGraphql<TData>(
         "API-Version": MONDAY_API_VERSION,
       },
       body: JSON.stringify({ query, variables }),
-    });
+    }, fetchFn);
 
     if (!response.ok) {
       return {

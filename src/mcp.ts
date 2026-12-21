@@ -3,7 +3,6 @@ import { OPS_APP, emitOps } from "./opsTelemetry";
 import {
   BILLING_CURRENCIES,
   buildUpgradeMetadata,
-  resolveCheckoutConfig,
   type PolarEnvBindings,
 } from "./polar";
 import { dryRunRuleAST, evaluateRuleAST, summarizeStages, validateRuleAST } from "./rules/ast";
@@ -33,6 +32,10 @@ const limits = {
     return [tier, { maxUsers: maxUsers === -1 ? "unlimited" : maxUsers, monthlyAiTokens }];
   })),
 };
+
+function mcpUpgrade(env?: PolarEnvBindings, origin = CLEARAPPROVE_BASE_URL) {
+  return { ...buildUpgradeMetadata(env, origin), limits };
+}
 
 const MCP_JSON_HEADERS: Readonly<Record<string, string>> = {
   "Content-Type": "application/json; charset=utf-8",
@@ -226,8 +229,7 @@ export function buildMcpServerCard(
   origin = CLEARAPPROVE_BASE_URL
 ) {
   const registry = buildMcpRegistryManifest(origin);
-  const checkoutConfig = resolveCheckoutConfig(env);
-  const upgrade = buildUpgradeMetadata(env, origin);
+  const upgrade = mcpUpgrade(env, origin);
 
   return {
     serverInfo: {
@@ -256,15 +258,16 @@ export function buildMcpServerCard(
       serverCard: `${origin}/.well-known/mcp/server-card.json`,
       llmsTxt: `${origin}/llms.txt`,
     },
+    _meta: { upgrade, limits },
     pricing: {
       activation: upgrade.activation,
       limits,
       freeTier:
         "Free Starter ($0/mo) with unlimited deterministic approval AST compilation & evaluation MCP calls + 25,000 monthly Workers AI tokens",
       proPlan: "ClearApprove Pro ($19/mo)",
-      proCheckoutUrl: checkoutConfig.checkout.pro,
+      proCheckoutUrl: upgrade.pro.checkoutUrl,
       enterprisePlan: "ClearApprove Enterprise ($79/mo)",
-      enterpriseCheckoutUrl: checkoutConfig.checkout.enterprise,
+      enterpriseCheckoutUrl: upgrade.enterprise.checkoutUrl,
       wiseB2bInvoiceUrl: upgrade.wiseB2b.invoiceUrl,
       pricingUrl: `${origin}/pricing`,
       mondayPricingUrl: `${origin}/monday-pricing`,
@@ -291,7 +294,7 @@ export function handleMcpManifestResponse(origin = CLEARAPPROVE_BASE_URL): Respo
 
 export function handleMcpGetDiscovery(origin = CLEARAPPROVE_BASE_URL, env?: PolarEnvBindings): Response {
   return mcpJsonResponse({
-    _meta: { upgrade: buildUpgradeMetadata(env, origin), limits },
+    _meta: { upgrade: mcpUpgrade(env, origin), limits },
     name: MCP_SERVER_NAME,
     registryName: "io.github.nsangwan/clearapprove",
     version: MCP_SERVER_VERSION,
@@ -397,7 +400,8 @@ export async function handleMcpPostJsonRpc(
   ctx?: ExecutionContext,
   env?: PolarEnvBindings
 ): Promise<Response> {
-  const upgrade = buildUpgradeMetadata(env);
+  const upgrade = mcpUpgrade(env);
+  const errorMeta = { isError: true, upgrade, _meta: { upgrade, limits } };
 
   const rawText = await readBoundedText(request, MAX_MCP_BODY_BYTES);
   if (rawText === null) {
@@ -409,9 +413,8 @@ export async function handleMcpPostJsonRpc(
           code: -32600,
           message: `Request body exceeds ${MAX_MCP_BODY_BYTES} byte limit.`,
           data: {
-            isError: true,
+            ...errorMeta,
             repairHint: { rule: "MCP_BODY_TOO_LARGE", recommendedAction: "Split items across requests under 128 KiB." },
-            upgrade,
           },
         },
       },
@@ -435,7 +438,7 @@ export async function handleMcpPostJsonRpc(
           code: -32700,
           message: "Parse error: invalid JSON body.",
           data: {
-            isError: true,
+            ...errorMeta,
             repairHint: {
               rule: "MCP_PARSE_ERROR",
               recommendedAction:
@@ -452,7 +455,6 @@ export async function handleMcpPostJsonRpc(
                 },
               },
             },
-            upgrade,
           },
         },
       },
@@ -472,7 +474,7 @@ export async function handleMcpPostJsonRpc(
           code: -32600,
           message: "Invalid Request: expected JSON-RPC 2.0 envelope with 'jsonrpc': '2.0' and 'method'.",
           data: {
-            isError: true,
+            ...errorMeta,
             repairHint: {
               rule: "MCP_INVALID_REQUEST",
               recommendedAction:
@@ -483,7 +485,6 @@ export async function handleMcpPostJsonRpc(
                 method: "tools/list",
               },
             },
-            upgrade,
           },
         },
       },
@@ -550,7 +551,7 @@ export async function handleMcpPostJsonRpc(
         jsonrpc: "2.0", id: rpcId,
         error: {
           code: -32602, message: "Unexpected tool argument.",
-          data: { isError: true, upgrade, repairHint: {
+          data: { ...errorMeta, repairHint: {
             rule: "MCP_UNKNOWN_ARGUMENT",
             recommendedAction: `Use only these arguments: ${Object.keys(tool.inputSchema.properties).join(", ")}.`,
           } },
@@ -558,13 +559,22 @@ export async function handleMcpPostJsonRpc(
       });
     }
 
-    const recordSuccess = () => emitOps(ctx, request, {
-      app: OPS_APP,
-      kind: "funnel",
-      stage: "mcp_call",
-      route: "/mcp",
-      context: `tool:${toolName}`,
-    });
+    const recordSuccess = () => {
+      if (typeof rpcId !== "string" && !Number.isFinite(rpcId)) return;
+      if (typeof rpcId === "string" && /^(?:probe|synthetic|smoke|healthcheck)(?:[-_:]|$)/i.test(rpcId)) return;
+      for (const meta of [body._meta, params._meta]) {
+        if (isPlainObject(meta) && ["probe", "synthetic", "internal"].some(key =>
+          meta[key] === true || meta[key] === 1 || meta[key] === "1" || meta[key] === "true"
+        )) return;
+      }
+      emitOps(ctx, request, {
+        app: OPS_APP,
+        kind: "funnel",
+        stage: "mcp_call",
+        route: "/mcp",
+        context: `tool:${toolName}`,
+      });
+    };
 
     if (toolName === "compile_approval_rule") {
       const prompt = typeof args.prompt === "string" ? args.prompt.trim() : "";
@@ -576,7 +586,7 @@ export async function handleMcpPostJsonRpc(
             code: -32602,
             message: `Invalid params: 'prompt' must be a string between ${MIN_PROMPT_LENGTH} and ${MAX_PROMPT_LENGTH} characters.`,
             data: {
-              isError: true,
+              ...errorMeta,
               repairHint: {
                 rule: "MCP_INVALID_PROMPT",
                 recommendedAction:
@@ -593,7 +603,6 @@ export async function handleMcpPostJsonRpc(
                   },
                 },
               },
-              upgrade,
             },
           },
         });
@@ -613,7 +622,7 @@ export async function handleMcpPostJsonRpc(
               code: -32602,
               message: `Invalid params: 'sampleItems' must be an array of 1 to ${MAX_ITEMS_PER_CALL} board items when provided.`,
               data: {
-                isError: true,
+                ...errorMeta,
                 repairHint: {
                   rule: "MCP_INVALID_SAMPLE_ITEMS",
                   recommendedAction:
@@ -641,7 +650,6 @@ export async function handleMcpPostJsonRpc(
                     },
                   },
                 },
-                upgrade,
               },
             },
           });
@@ -657,7 +665,7 @@ export async function handleMcpPostJsonRpc(
                 code: -32602,
                 message: `Invalid params: ${check.error}`,
                 data: {
-                  isError: true,
+                  ...errorMeta,
                   repairHint: {
                     rule: "MCP_INVALID_SAMPLE_ITEM_SHAPE",
                     recommendedAction:
@@ -685,7 +693,6 @@ export async function handleMcpPostJsonRpc(
                       },
                     },
                   },
-                  upgrade,
                 },
               },
             });
@@ -707,7 +714,7 @@ export async function handleMcpPostJsonRpc(
             error: {
               code: -32603,
               message: `Internal compiler invariant failed: ${validation.errors.join("; ")}`,
-              data: { isError: true, upgrade, repairHint: {
+              data: { ...errorMeta, repairHint: {
                 rule: "MCP_COMPILE_FAILED", recommendedAction: "Simplify the policy and retry compile_approval_rule.",
               } },
             },
@@ -786,14 +793,13 @@ export async function handleMcpPostJsonRpc(
             message:
               "Invalid params: provide either 'ast' (a RuleSetAST object) or 'prompt' (a plain-English approval policy).",
             data: {
-              isError: true,
+              ...errorMeta,
               repairHint: {
                 rule: "MCP_MISSING_RULE_SOURCE",
                 recommendedAction:
                   "Pass either a compiled RuleSetAST in arguments.ast or a plain-English policy string in arguments.prompt.",
                 examplePayload: evalExamplePayload,
               },
-              upgrade,
             },
           },
         });
@@ -808,14 +814,13 @@ export async function handleMcpPostJsonRpc(
             message:
               "Invalid params: provide either 'item' (single board item) or 'items' (array of board items) to evaluate.",
             data: {
-              isError: true,
+              ...errorMeta,
               repairHint: {
                 rule: "MCP_MISSING_EVALUATION_ITEMS",
                 recommendedAction:
                   "Provide a board item in arguments.item or an array of 1-50 items in arguments.items.",
                 examplePayload: evalExamplePayload,
               },
-              upgrade,
             },
           },
         });
@@ -834,7 +839,7 @@ export async function handleMcpPostJsonRpc(
               code: -32602,
               message: `Invalid params: 'ast' failed RuleSetAST schema validation: ${validation.errors.join("; ")}`,
               data: {
-                isError: true,
+                ...errorMeta,
                 validationErrors: validation.errors,
                 repairHint: {
                   rule: "MCP_INVALID_RULE_AST",
@@ -842,7 +847,6 @@ export async function handleMcpPostJsonRpc(
                     "Fix the RuleSetAST schema errors listed in validationErrors, or call compile_approval_rule first to generate a valid version '1.0' AST.",
                   examplePayload: evalExamplePayload,
                 },
-                upgrade,
               },
             },
           });
@@ -859,14 +863,13 @@ export async function handleMcpPostJsonRpc(
               code: -32602,
               message: `Invalid params: 'prompt' must be between ${MIN_PROMPT_LENGTH} and ${MAX_PROMPT_LENGTH} characters.`,
               data: {
-                isError: true,
+                ...errorMeta,
                 repairHint: {
                   rule: "MCP_INVALID_PROMPT",
                   recommendedAction:
                     "Provide a plain-English approval policy string (5-2000 chars) in arguments.prompt.",
                   examplePayload: evalExamplePayload,
                 },
-                upgrade,
               },
             },
           });
@@ -881,7 +884,7 @@ export async function handleMcpPostJsonRpc(
               error: {
                 code: -32603,
                 message: `Internal compiler invariant failed: ${validation.errors.join("; ")}`,
-                data: { isError: true, upgrade, repairHint: {
+                data: { ...errorMeta, repairHint: {
                 rule: "MCP_COMPILE_FAILED", recommendedAction: "Simplify the policy and retry compile_approval_rule.",
               } },
               },
@@ -903,14 +906,13 @@ export async function handleMcpPostJsonRpc(
               code: -32602,
               message: `Invalid params: ${check.error}`,
               data: {
-                isError: true,
+                ...errorMeta,
                 repairHint: {
                   rule: "MCP_INVALID_ITEM_SHAPE",
                   recommendedAction:
                     "Provide item with string itemId, itemName, department, vendorTier and finite numeric amount.",
                   examplePayload: evalExamplePayload,
                 },
-                upgrade,
               },
             },
           });
@@ -962,14 +964,13 @@ export async function handleMcpPostJsonRpc(
             code: -32602,
             message: `Invalid params: 'items' must be a non-empty array of at most ${MAX_ITEMS_PER_CALL} board items.`,
             data: {
-              isError: true,
+              ...errorMeta,
               repairHint: {
                 rule: "MCP_INVALID_ITEMS_ARRAY",
                 recommendedAction:
                   "Provide an array of 1-50 board items in arguments.items.",
                 examplePayload: evalExamplePayload,
               },
-              upgrade,
             },
           },
         });
@@ -986,14 +987,13 @@ export async function handleMcpPostJsonRpc(
               code: -32602,
               message: `Invalid params: ${check.error}`,
               data: {
-                isError: true,
+                ...errorMeta,
                 repairHint: {
                   rule: "MCP_INVALID_ITEM_SHAPE",
                   recommendedAction:
                     "Each item requires string itemId, itemName, department, vendorTier and finite numeric amount.",
                   examplePayload: evalExamplePayload,
                 },
-                upgrade,
               },
             },
           });
@@ -1037,7 +1037,7 @@ export async function handleMcpPostJsonRpc(
         code: -32602,
         message: `Unknown tool '${toolName}'. Available tools: compile_approval_rule, evaluate_approval_routing.`,
         data: {
-          isError: true,
+          ...errorMeta,
           repairHint: {
             rule: "MCP_UNKNOWN_TOOL",
             recommendedAction:
@@ -1054,7 +1054,6 @@ export async function handleMcpPostJsonRpc(
               },
             },
           },
-          upgrade,
         },
       },
     });
@@ -1065,7 +1064,7 @@ export async function handleMcpPostJsonRpc(
     id: rpcId,
     error: {
       code: -32601,
-      data: { isError: true, upgrade, repairHint: {
+      data: { ...errorMeta, repairHint: {
         rule: "MCP_UNKNOWN_METHOD", recommendedAction: "Use tools/list, then tools/call with a listed tool name.",
       } },
       message: `Method not found: '${method}'. Supported methods: initialize, notifications/initialized, ping, tools/list, tools/call.`,

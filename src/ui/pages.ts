@@ -2,6 +2,8 @@ import { presets } from "../shared/presets";
 import { CLIENT_BUNDLE_ETAG } from "./client-bundle.generated";
 import { CLEARAPPROVE_BASE_URL, renderDemoVideoBodyHtml, renderPricingBodyHtml, SUPPORT_EMAIL } from "./marketplace";
 
+export const OPS_BEACON = '<script defer src="https://ops.pistacks.com/beacon.js" data-app="clearapprove-monday"></script>';
+
 export type ActiveRouteKey =
   | "overview"
   | "item-view"
@@ -33,6 +35,7 @@ function renderDocumentShell(params: {
   <title>${escapeHtml(params.title)}</title>
   <meta name="description" content="${escapeHtml(params.description)}" />
   <link rel="canonical" href="${CLEARAPPROVE_BASE_URL}/${params.activeRoute === "overview" ? "" : params.activeRoute}" />
+  <link rel="icon" href="data:," />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -81,7 +84,7 @@ function renderDocumentShell(params: {
       ? `<script src="/app.js?v=${encodeURIComponent(CLIENT_BUNDLE_ETAG)}" defer></script>`
       : ""
   }
-  <script defer src="https://ops.pistacks.com/beacon.js" data-app="clearapprove-monday"></script>
+  ${OPS_BEACON}
 </body>
 </html>`;
 }
@@ -678,4 +681,26 @@ function escapeHtml(text: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+export function renderInvoiceFallback(plan: { name: string; priceUsdMonthly: number }) {
+  const subject = encodeURIComponent(`Wise B2B invoice for ${plan.name}`);
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${plan.name} | Wise B2B invoice</title><link rel="icon" href="data:,">
+<style>
+body{margin:0;background:#f2f6f6;color:#173538;font:16px/1.55 system-ui,sans-serif}
+main{max-width:30rem;margin:clamp(24px,10vh,108px) auto;padding:clamp(22px,5vw,48px);background:white;border-top:5px solid #08766a;box-shadow:0 12px 40px #1735380d}
+h1{font-size:1.7rem;line-height:1.2;margin:20px 0 4px}
+strong,a{color:#08665d}p{margin:20px 0}
+.email{display:inline-block;padding:12px 18px;border-radius:6px;background:#08665d;color:white;text-decoration:none;font-weight:600}
+small{display:block;margin:10px 0 30px;color:#476366}
+</style></head><body><main>
+<strong>Wise B2B invoice</strong>
+<h1>${plan.name}</h1>$${plan.priceUsdMonthly} USD per month
+<p>Card checkout is unavailable. To request an invoice, email us your legal company name, billing country and monday.com account ID.</p>
+<a class="email" href="mailto:${SUPPORT_EMAIL}?subject=${subject}">Request an invoice</a>
+<small>${SUPPORT_EMAIL} · Omit payment details.</small>
+<a href="/">← Back to ClearApprove</a>
+</main></body></html>`;
 }

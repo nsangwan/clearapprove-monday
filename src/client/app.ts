@@ -54,9 +54,10 @@ class ClearApproveClientApp {
     const root = document.getElementById("clearapprove-workspace");
     if (!root) return;
 
+    const telemetry = document.querySelector('script[data-app="clearapprove-monday"]');
     const send = (url: string, body: Blob) => navigator.sendBeacon(url, body);
     root.querySelector('[data-upgrade-cta="post-approval-result"]')?.addEventListener("click", event => {
-      trackUpgrade(event, location.pathname, send);
+      if (telemetry) trackUpgrade(event, location.pathname, send);
     });
     for (const button of root.querySelectorAll<HTMLButtonElement>("[data-preset]")) {
       const sample = presets.find(p => p.id === button.dataset.preset);
@@ -64,7 +65,7 @@ class ClearApproveClientApp {
       button.addEventListener("click", () => {
         const result = simulatePurchase(sample);
         this.showResult("Simulation · " + sample.label, result.title, result.detail + " AI extraction simulated.", sample.id);
-        trackConversion("sample_run", sample.id, location.pathname, send);
+        if (telemetry) trackConversion("sample_run", sample.id, location.pathname, send);
       });
     }
     this.setupTabs();

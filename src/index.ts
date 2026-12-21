@@ -10,7 +10,7 @@ import {
   handleMcpServerCardResponse,
 } from "./mcp";
 import { MondayJwtError, resolveRequestSession } from "./monday/jwt";
-import { activationInstructions, resolveCheckoutConfig } from "./polar";
+import { activationInstructions, checkoutTarget, resolveCheckoutConfig } from "./polar";
 import { ApprovalWorkflowError, unwrapDoRpc } from "./shared/rpc";
 import type {
   ApprovalItemWorkflow,
@@ -22,7 +22,9 @@ import type {
 import { CLIENT_BUNDLE_ETAG, CLIENT_BUNDLE_JS } from "./ui/client-bundle.generated";
 import { SUPPORT_EMAIL, buildLlmsTxt, buildRobotsTxt, buildSitemapXml } from "./ui/marketplace";
 import {
+  OPS_BEACON,
   renderDemoVideoPage,
+  renderInvoiceFallback,
   renderHowToUsePage,
   renderPricingPage,
   renderPrivacyPage,
@@ -31,7 +33,7 @@ import {
   renderWorkspacePage,
 } from "./ui/pages";
 import { APP_STYLES_CSS } from "./ui/styles";
-import { OPS_APP, emitOps, sanitizeOpsMessage } from "./opsTelemetry";
+import { OPS_APP, allowsTelemetry, emitOps, sanitizeOpsMessage } from "./opsTelemetry";
 
 export { ApprovalBoardDO };
 
@@ -49,13 +51,6 @@ const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Headers":
     "Content-Type, Accept, Authorization, Mcp-Session-Id, X-Monday-Account-Id, X-Monday-Board-Id, X-Monday-User-Id, X-Monday-User-Name, X-Monday-User-Role",
 };
-
-function htmlResponse(html: string, status = 200): Response {
-  return new Response(html, {
-    status,
-    headers: HTML_SECURITY_HEADERS,
-  });
-}
 
 function jsonResponse(payload: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
   return Response.json(payload, {
@@ -76,6 +71,10 @@ function getBoardStub(env: Env, accountId: string, boardId: string) {
 const router = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext, head = false): Promise<Response> {
     const startMs = Date.now();
+    const htmlResponse = (html: string) => new Response(
+      allowsTelemetry(request) ? html : html.replace(OPS_BEACON, ""),
+      { headers: HTML_SECURITY_HEADERS }
+    );
     const url = new URL(request.url);
     const { pathname } = url;
 
@@ -92,12 +91,20 @@ const router = {
             { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } }
           );
         }
-        if (pathname === "/checkout/pro" || pathname === "/checkout/enterprise") {
-          const { checkout } = resolveCheckoutConfig(env);
-          const target = pathname === "/checkout/pro" ? checkout.pro : checkout.enterprise;
-          if (!target) return jsonResponse({ error: "Checkout unavailable" }, 503);
-          const purpose = request.headers.get("Sec-Purpose") ?? request.headers.get("Purpose") ?? "";
-          if (!head && !/prefetch|prerender/i.test(purpose)) {
+        const checkout = /^\/(?:api\/)?checkout\/(pro|enterprise)$/.exec(pathname);
+        if (checkout) {
+          const plan = checkout[1] === "pro" ? "pro" : "enterprise";
+          const target = checkoutTarget(env, plan);
+          if (!target) {
+            const headers = { "Cache-Control": "no-store", Vary: "Accept" };
+            if (/\bapplication\/(?:[\w.-]+\+)?json\b/i.test(request.headers.get("Accept") ?? "")) {
+              return jsonResponse({ error: "Checkout unavailable" }, 503, headers);
+            }
+            return new Response(renderInvoiceFallback(resolveCheckoutConfig().plans[plan]), {
+              headers: { ...HTML_SECURITY_HEADERS, ...headers },
+            });
+          }
+          if (!head) {
             emitOps(ctx, request, {
               app: OPS_APP, kind: "funnel", stage: "upgrade_click", route: pathname,
               context: "polar_redirect",
@@ -161,7 +168,7 @@ const router = {
           });
         }
         if (pathname === "/llms.txt") {
-          return new Response(buildLlmsTxt(resolveCheckoutConfig(env).checkout, activationInstructions(env)), {
+          return new Response(buildLlmsTxt(resolveCheckoutConfig().checkout, activationInstructions(env)), {
             headers: {
               "Content-Type": "text/plain; charset=utf-8",
               "Cache-Control": "public, max-age=3600",
@@ -210,7 +217,7 @@ const router = {
           });
         }
         if (pathname === "/api/v1/config") {
-          return jsonResponse(resolveCheckoutConfig(env), 200, {
+          return jsonResponse(resolveCheckoutConfig(), 200, {
             "Cache-Control": "no-store",
           });
         }

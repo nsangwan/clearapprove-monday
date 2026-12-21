@@ -389,10 +389,8 @@ export function buildLlmsTxt(checkout?: {
   enterprise?: string | null;
   wiseB2b?: string | null;
 }, activation = `Contact ${SUPPORT_EMAIL} before paying.`): string {
-  const proUrl =
-    checkout ? checkout.pro ?? "Unavailable" : "https://buy.polar.sh/polar_cl_n7yxjMAJAe3HSoEe5uJd2fJhS8vAIMr0fSavE0zvujR";
-  const enterpriseUrl =
-    checkout ? checkout.enterprise ?? "Unavailable" : "https://buy.polar.sh/polar_cl_W2z65TrDpHjlyPTM1ALZXKWop2Wgfx4hNHxjd20aGYm";
+  const proUrl = checkout?.pro ?? `${CLEARAPPROVE_BASE_URL}/checkout/pro`;
+  const enterpriseUrl = checkout?.enterprise ?? `${CLEARAPPROVE_BASE_URL}/checkout/enterprise`;
   const wiseUrl = checkout?.wiseB2b ?? `${CLEARAPPROVE_BASE_URL}/?upgrade=wise`;
 
   return `# ClearApprove for monday.com (PiStack)

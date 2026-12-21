@@ -20,7 +20,7 @@ beforeEach(() => {
 });
 
 async function send(body = raw, options: {
-  id?: string; offset?: number; configured?: string; signed?: string; signature?: string;
+  endpoint?: string; id?: string; offset?: number; configured?: string; signed?: string; signature?: string;
 } = {}) {
   const id = options.id ?? crypto.randomUUID();
   const time = String(Math.floor(Date.now() / 1000) + (options.offset ?? 0));
@@ -28,7 +28,7 @@ async function send(body = raw, options: {
   const key = await crypto.subtle.importKey("raw", encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const mac = await crypto.subtle.sign("HMAC", key, encode(`${id}.${time}.${options.signed ?? body}`));
   const signature = btoa(String.fromCharCode(...new Uint8Array(mac)));
-  return worker.fetch(new Request(url, { method: "POST", body, headers: {
+  return worker.fetch(new Request(options.endpoint ?? url, { method: "POST", body, headers: {
     "webhook-id": id, "webhook-timestamp": time,
     "webhook-signature": options.signature ?? `v2,ignored v1,${signature}`,
   } }), { ...env, POLAR_WEBHOOK_SECRET: options.configured ?? secret }, createExecutionContext());
@@ -276,4 +276,13 @@ it("reports each signed initial paid checkout once, excluding renewals and free 
   } finally {
     spy.mockRestore();
   }
+});
+
+it("does not queue payment telemetry from a preview hostname", async () => {
+  const data = { ...order, paid: true, status: "paid", total_amount: 1900, billing_reason: "purchase" };
+  const response = await send(JSON.stringify({ type: "order.paid", data }), {
+    endpoint: "https://preview.workers.dev/api/webhooks/polar",
+  });
+  expect(response.status).toBe(200);
+  expect(await runDurableObjectAlarm(env.POLAR_PURCHASES.getByName(`payment:${data.id}`))).toBe(false);
 });

@@ -1,3 +1,4 @@
+import { fetchWithoutRedirect } from "./fetchWithoutRedirect";
 export const OPS_INGEST_URL = "https://ops.pistacks.com/v1/ingest";
 export const OPS_APP = "clearapprove-monday";
 export const SENTRY_DSN =
@@ -182,7 +183,7 @@ async function reportSentryEvent(
   const itemHeader = JSON.stringify({ type: "event" });
   const envelopeBody = `${envelopeHeader}\n${itemHeader}\n${JSON.stringify(sentryEvent)}`;
 
-  await fetch(parsed.endpoint, {
+  await fetchWithoutRedirect(parsed.endpoint, {
     method: "POST",
     headers: { "Content-Type": "application/x-sentry-envelope" },
     body: envelopeBody,
@@ -194,49 +195,41 @@ function rawProcessIsTest(): boolean {
   return Boolean(proc?.env?.VITEST || proc?.env?.NODE_ENV === "test");
 }
 
+const productionHosts = new Set(["clearapprove.pistacks.com", "clearapprove.preps.in"]);
+
+export function isProductionRequest(request: Request) {
+  return productionHosts.has(new URL(request.url).hostname);
+}
+
+export function allowsTelemetry(request: Request) {
+  if (!isProductionRequest(request)) return false;
+  const { headers } = request;
+  const { searchParams } = new URL(request.url);
+  const enabled = (value: string | null) => /^(1|true|yes)$/i.test(value ?? "");
+  return !(["internal", "synthetic", "probe", "smoke"].some(key => enabled(searchParams.get(key))) ||
+      ["x-pistack-internal", "x-pistack-synthetic", "x-pistack-probe", "x-synthetic", "x-probe"]
+        .some(key => enabled(headers.get(key))) ||
+      /bot\b|crawl|spider|slurp|pistack[-_ ]?verifier|synthetic|probe|health[-_ ]?check|headlesschrome|lighthouse|monitoring|facebookexternalhit/i.test(headers.get("user-agent") ?? "") ||
+      /prefetch|prerender/i.test([headers.get("purpose"), headers.get("sec-purpose")].join(" ")));
+}
+
 export function shouldSkipOpsFetch(request?: Request): boolean {
-  if (request?.headers.get("x-ops-telemetry-test") === "1") {
-    return false;
-  }
+  if (request && !allowsTelemetry(request)) return true;
+  const testOverride = request?.headers.get("x-ops-telemetry-test") === "1";
   if (request?.headers.get("x-vitest")) {
     return true;
   }
   const metaEnv = (import.meta as unknown as { env?: { VITEST?: unknown; MODE?: string } }).env;
-  if (metaEnv?.VITEST || metaEnv?.MODE === "test") {
-    return true;
-  }
   const g = globalThis as Record<string, unknown>;
-  if (g.__vitest_worker__ || g.__vitest_environment__) {
-    return true;
-  }
-  if (rawProcessIsTest()) {
-    return true;
-  }
-  if (request) {
-    try {
-      const host = new URL(request.url).hostname.toLowerCase();
-      if (
-        host === "localhost" ||
-        host === "127.0.0.1" ||
-        host === "example.com" ||
-        host.endsWith(".example") ||
-        host.endsWith(".example.com") ||
-        host.endsWith(".test") ||
-        host.endsWith(".local")
-      ) {
-        return true;
-      }
-    } catch {
-      // Ignore malformed URLs
-    }
-  }
-  return false;
+  const testing = metaEnv?.VITEST || metaEnv?.MODE === "test" ||
+    g.__vitest_worker__ || g.__vitest_environment__ || rawProcessIsTest();
+  return testing ? !testOverride : testOverride;
 }
 
 // A verified payment is a conversion even though Polar sends it server-side.
 export async function reportPaidCheckout(tier: "pro" | "enterprise") {
   if (shouldSkipOpsFetch()) return;
-  const response = await fetch(OPS_INGEST_URL, {
+  const response = await fetchWithoutRedirect(OPS_INGEST_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     signal: AbortSignal.timeout(5000),
@@ -259,7 +252,7 @@ export async function reportOps(event: OpsEventPayload, request?: Request): Prom
     const ref = request?.headers.get("referer");
     if (ref) headers["Referer"] = ref;
 
-    const opsTask = fetch(OPS_INGEST_URL, {
+    const opsTask = fetchWithoutRedirect(OPS_INGEST_URL, {
       method: "POST",
       headers,
       body: JSON.stringify(ref ? { ...event, referrer: ref } : event),

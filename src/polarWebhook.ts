@@ -1,4 +1,4 @@
-import { reportPaidCheckout } from "./opsTelemetry";
+import { isProductionRequest, reportPaidCheckout } from "./opsTelemetry";
 import { DurableObject } from "cloudflare:workers";
 import { DEFAULT_POLAR_ENTERPRISE_CHECKOUT_URL, DEFAULT_POLAR_PRO_CHECKOUT_URL } from "./polar";
 
@@ -318,7 +318,7 @@ export async function handlePolarWebhook(request: Request, env: Env) {
       customerId: identifier(data.customer_id ?? customer.id),
       orderId: order ? id : undefined,
     });
-    if (ok && type === "order.paid" && data.paid === true && data.status === "paid" &&
+    if (ok && isProductionRequest(request) && type === "order.paid" && data.paid === true && data.status === "paid" &&
         typeof data.total_amount === "number" && data.total_amount > 0 &&
         (data.billing_reason === "purchase" || data.billing_reason === "subscription_create")) {
       await env.POLAR_PURCHASES.getByName(`payment:${id}`).queuePayment(plan.tier);

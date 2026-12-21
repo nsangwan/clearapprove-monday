@@ -401,7 +401,7 @@ describe("Monday HS256 Web Crypto JWT, GraphQL Two-Way Sync & Marketplace Routes
   });
 
   it("allows https://ops.pistacks.com in CSP, embeds /beacon.js, and emits funnel & verifier_fail telemetry", async () => {
-    const pageRes = await exports.default.fetch("https://clearapprove.test/board-view");
+    const pageRes = await exports.default.fetch("https://clearapprove.pistacks.com/board-view");
     const csp = pageRes.headers.get("Content-Security-Policy") ?? "";
     expect(csp).toContain("script-src 'self' https://ops.pistacks.com");
     expect(csp).toContain("connect-src 'self' https://ops.pistacks.com");
@@ -477,4 +477,16 @@ describe("Monday HS256 Web Crypto JWT, GraphQL Two-Way Sync & Marketplace Routes
       spy.mockRestore();
     }
   });
+});
+
+it("rejects GraphQL redirects and cancels their response bodies", async () => {
+  const { fetchMondayAppSubscription } = await import("../src/monday/graphql");
+  const cancel = vi.fn();
+  const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response(new ReadableStream({ cancel }), {
+    status: 307, headers: { Location: "https://other.example" },
+  }));
+  expect(await fetchMondayAppSubscription({ apiToken: "fixture", fetchImpl })).toEqual({ liveFound: false });
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+  expect(fetchImpl.mock.calls[0][1]?.redirect).toBe("manual");
+  expect(cancel).toHaveBeenCalledOnce();
 });

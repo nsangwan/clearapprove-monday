@@ -6,10 +6,13 @@ import {
   DEFAULT_POLAR_ENTERPRISE_CHECKOUT_URL,
   DEFAULT_POLAR_PRO_CHECKOUT_URL,
   WISE_B2B_INVOICE_URL,
+  checkoutTarget,
   resolveCheckoutConfig,
   validatePolarCheckoutUrl,
 } from "../src/polar";
 
+const PRO = "https://clearapprove.pistacks.com/checkout/pro";
+const ENTERPRISE = "https://clearapprove.pistacks.com/checkout/enterprise";
 const TEST_SIGNING_SECRET = "monday-signing-secret-mcp-test-32chars";
 const SPEC_POLICY_PROMPT =
   "If Amount > 10000 or Vendor Tier is New, require Finance Lead then VP Legal; if under 1000 and Department is Engineering, auto-approve";
@@ -63,8 +66,8 @@ describe("Polar Checkout Config, MCP Discovery & Stateless POST /mcp", () => {
 
     expect(card.mcpEndpoint).toBe("https://clearapprove.pistacks.com/mcp");
     expect(card.authentication.type).toBe("none");
-    expect(card.pricing.proCheckoutUrl).toBe(DEFAULT_POLAR_PRO_CHECKOUT_URL);
-    expect(card.pricing.enterpriseCheckoutUrl).toBe(DEFAULT_POLAR_ENTERPRISE_CHECKOUT_URL);
+    expect(card.pricing.proCheckoutUrl).toBe(PRO);
+    expect(card.pricing.enterpriseCheckoutUrl).toBe(ENTERPRISE);
     expect(card.pricing.wiseB2bInvoiceUrl).toBe(WISE_B2B_INVOICE_URL);
     expect(card.tools.map((t) => t.name)).toEqual([
       "compile_approval_rule",
@@ -85,14 +88,14 @@ describe("Polar Checkout Config, MCP Discovery & Stateless POST /mcp", () => {
     const text = await getRes.text();
     expect(text).toContain("POST https://clearapprove.pistacks.com/mcp");
     expect(text).toContain("https://clearapprove.pistacks.com/.well-known/mcp/server-card.json");
-    expect(text).toContain(DEFAULT_POLAR_PRO_CHECKOUT_URL);
-    expect(text).toContain(DEFAULT_POLAR_ENTERPRISE_CHECKOUT_URL);
+    expect(text).toContain(PRO);
+    expect(text).toContain(ENTERPRISE);
     expect(text).toContain(WISE_B2B_INVOICE_URL);
     expect(text).toContain("$19/mo");
     expect(text).toContain("$79/mo");
   });
 
-  it("serves public GET /api/v1/config with live Polar checkout URLs even when MONDAY_SIGNING_SECRET is set", async () => {
+  it("serves public GET /api/v1/config with tracked checkout URLs even when MONDAY_SIGNING_SECRET is set", async () => {
     const securedEnv = envWithMondaySecret();
 
     // /api/v1/config must be publicly accessible (200), not 401
@@ -106,8 +109,8 @@ describe("Polar Checkout Config, MCP Discovery & Stateless POST /mcp", () => {
     expect(configRes.headers.get("set-cookie")).toBeNull();
 
     const configBody = (await configRes.json()) as ReturnType<typeof resolveCheckoutConfig>;
-    expect(configBody.checkout.pro).toBe(DEFAULT_POLAR_PRO_CHECKOUT_URL);
-    expect(configBody.checkout.enterprise).toBe(DEFAULT_POLAR_ENTERPRISE_CHECKOUT_URL);
+    expect(configBody.checkout.pro).toBe(PRO);
+    expect(configBody.checkout.enterprise).toBe(ENTERPRISE);
     expect(configBody.checkout.wiseB2b).toBe(WISE_B2B_INVOICE_URL);
     expect(configBody.plans.pro.priceUsdMonthly).toBe(19);
     expect(configBody.plans.enterprise.priceUsdMonthly).toBe(79);
@@ -133,12 +136,8 @@ describe("Polar Checkout Config, MCP Discovery & Stateless POST /mcp", () => {
     expect(validatePolarCheckoutUrl("https://user:pass@buy.polar.sh/polar_cl_creds")).toBeNull();
     expect(validatePolarCheckoutUrl("https://buy.polar.sh/")).toBeNull();
 
-    const failedClosed = resolveCheckoutConfig({
-      POLAR_CHECKOUT_PRO_URL: "https://evil.example.com/nope",
-      POLAR_CHECKOUT_ENTERPRISE_URL: "http://buy.polar.sh/nope",
-    });
-    expect(failedClosed.checkout.pro).toBeNull();
-    expect(failedClosed.checkout.enterprise).toBeNull();
+    expect(checkoutTarget({ POLAR_CHECKOUT_PRO_URL: "https://evil.example.com/nope" }, "pro")).toBeNull();
+    expect(checkoutTarget({}, "enterprise")).toBeNull();
   });
 
   it("handles POST /mcp initialize, notifications/initialized, ping, and tools/list publicly without monday.com JWT", async () => {
@@ -250,12 +249,12 @@ describe("Polar Checkout Config, MCP Discovery & Stateless POST /mcp", () => {
     expect(compiled.ast.branches).toHaveLength(2);
     expect(compiled.proofTable).toHaveLength(5);
     expect(compiled.proofTable.find((r) => r.itemId === "1003")?.afterMode).toBe("auto_approve");
-    expect(compiled.upgrade.pro.checkoutUrl).toBe(DEFAULT_POLAR_PRO_CHECKOUT_URL);
+    expect(compiled.upgrade.pro.checkoutUrl).toBe(PRO);
     expect(compiled.upgrade.pro.priceUsdMonthly).toBe(19);
-    expect(compiled.upgrade.enterprise.checkoutUrl).toBe(DEFAULT_POLAR_ENTERPRISE_CHECKOUT_URL);
+    expect(compiled.upgrade.enterprise.checkoutUrl).toBe(ENTERPRISE);
     expect(compiled.upgrade.enterprise.priceUsdMonthly).toBe(79);
     expect(compiled.upgrade.wiseB2b.invoiceUrl).toBe(WISE_B2B_INVOICE_URL);
-    expect(compileJson.result._meta.upgrade.pro.checkoutUrl).toBe(DEFAULT_POLAR_PRO_CHECKOUT_URL);
+    expect(compileJson.result._meta.upgrade.pro.checkoutUrl).toBe(PRO);
 
     // 2. evaluate_approval_routing using the compiled AST on a single item
     const evalRes = await callWorker(
@@ -300,10 +299,10 @@ describe("Polar Checkout Config, MCP Discovery & Stateless POST /mcp", () => {
       "Finance Lead (Seq) → VP Legal (Seq)"
     );
     expect(evalJson.result.structuredContent.upgrade.pro.checkoutUrl).toBe(
-      DEFAULT_POLAR_PRO_CHECKOUT_URL
+      PRO
     );
     expect(evalJson.result.structuredContent.upgrade.enterprise.checkoutUrl).toBe(
-      DEFAULT_POLAR_ENTERPRISE_CHECKOUT_URL
+      ENTERPRISE
     );
   });
 
@@ -332,9 +331,9 @@ describe("Polar Checkout Config, MCP Discovery & Stateless POST /mcp", () => {
     expect(json.error.code).toBe(-32700);
     expect(json.error.data.repairHint.rule).toBe("MCP_PARSE_ERROR");
     expect(json.error.data.repairHint.examplePayload).toBeTruthy();
-    expect(json.error.data.upgrade.pro.checkoutUrl).toBe(DEFAULT_POLAR_PRO_CHECKOUT_URL);
+    expect(json.error.data.upgrade.pro.checkoutUrl).toBe(PRO);
     expect(json.error.data.upgrade.enterprise.checkoutUrl).toBe(
-      DEFAULT_POLAR_ENTERPRISE_CHECKOUT_URL
+      ENTERPRISE
     );
     expect(json.error.data.upgrade.wiseB2b.invoiceUrl).toBe(WISE_B2B_INVOICE_URL);
   });
@@ -372,9 +371,9 @@ describe("Polar Checkout Config, MCP Discovery & Stateless POST /mcp", () => {
     expect(missingJson.error.code).toBe(-32602);
     expect(missingJson.error.data.repairHint.rule).toBe("MCP_INVALID_PROMPT");
     expect(missingJson.error.data.repairHint.examplePayload).toBeTruthy();
-    expect(missingJson.error.data.upgrade.pro.checkoutUrl).toBe(DEFAULT_POLAR_PRO_CHECKOUT_URL);
+    expect(missingJson.error.data.upgrade.pro.checkoutUrl).toBe(PRO);
     expect(missingJson.error.data.upgrade.enterprise.checkoutUrl).toBe(
-      DEFAULT_POLAR_ENTERPRISE_CHECKOUT_URL
+      ENTERPRISE
     );
     expect(missingJson.error.data.upgrade.wiseB2b.invoiceUrl).toBe(WISE_B2B_INVOICE_URL);
 
@@ -439,7 +438,7 @@ describe("Polar Checkout Config, MCP Discovery & Stateless POST /mcp", () => {
     expect(badAstJson.error.code).toBe(-32602);
     expect(badAstJson.error.data.repairHint.rule).toBe("MCP_INVALID_RULE_AST");
     expect(badAstJson.error.data.validationErrors.length).toBeGreaterThan(0);
-    expect(badAstJson.error.data.upgrade.pro.checkoutUrl).toBe(DEFAULT_POLAR_PRO_CHECKOUT_URL);
+    expect(badAstJson.error.data.upgrade.pro.checkoutUrl).toBe(PRO);
   });
 
   it("emits non-blocking zero-PII mcp_call telemetry to ops.pistacks.com via ctx.waitUntil", async () => {
@@ -490,7 +489,7 @@ it("routes checkout and Wise intake without cookies or caller-controlled destina
   for (const plan of ["pro", "enterprise"] as const) {
     const res = await callWorker(new Request("https://example.test/checkout/" + plan + "?url=https://example.org"));
     expect(res.status).toBe(307);
-    expect(res.headers.get("Location")).toBe(resolveCheckoutConfig().checkout[plan]);
+    expect(res.headers.get("Location")).toBe(plan === "pro" ? DEFAULT_POLAR_PRO_CHECKOUT_URL : DEFAULT_POLAR_ENTERPRISE_CHECKOUT_URL);
     expect(res.headers.has("set-cookie")).toBe(false);
   }
   const wise = await callWorker(new Request(WISE_B2B_INVOICE_URL));
@@ -502,7 +501,7 @@ it.each(["initialize", "tools/list"])("exposes workspace allowances separately f
     method: "POST", body: JSON.stringify({ jsonrpc: "2.0", method, id: 1 }),
   }));
   expect(await response.json()).toMatchObject({ result: { _meta: {
-    upgrade: { pro: { checkoutUrl: DEFAULT_POLAR_PRO_CHECKOUT_URL } },
+    upgrade: { pro: { checkoutUrl: PRO } },
     limits: { maxItemsPerCall: 50, workspace: {
       free: { monthlyAiTokens: 25000 }, pro: { maxUsers: 50 }, enterprise: { maxUsers: "unlimited" },
     } },
@@ -512,7 +511,7 @@ it.each(["initialize", "tools/list"])("exposes workspace allowances separately f
 it("does not count discovery or schema-invalid arguments as tool runs", async () => {
   const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("ok"));
   try {
-    const url = "https://example.test/mcp";
+    const url = "https://clearapprove.pistacks.com/mcp";
     const headers = { "x-ops-telemetry-test": "1" };
     const discovery = await callWorker(new Request(url, { headers }));
     expect(await discovery.json()).toMatchObject({ _meta: {
@@ -521,7 +520,7 @@ it("does not count discovery or schema-invalid arguments as tool runs", async ()
     } });
     const item = { itemId: "1", itemName: "Paper", amount: 12, department: "IT", vendorTier: "New" };
     for (const [method, name, args] of [
-      ["initialize"], ["tools/list"],
+      ["initialize"], ["tools/list"], ["notifications/initialized"], ["ping"],
       ["tools/call", "compile_approval_rule", { sampleItems: "invalid" }],
       ["tools/call", "compile_approval_rule", { sampleItem: [item] }],
       ["tools/call", "evaluate_approval_routing", { item, items: [] }],
@@ -533,7 +532,7 @@ it("does not count discovery or schema-invalid arguments as tool runs", async ()
         }),
       }));
       if (name) expect(await response.json()).toMatchObject({
-        error: { code: -32602, data: { repairHint: { recommendedAction: expect.any(String) } } },
+        error: { code: -32602, data: { _meta: { upgrade: { pro: { checkoutUrl: PRO } } }, repairHint: { recommendedAction: expect.any(String) } } },
       });
     }
     expect(spy).not.toHaveBeenCalled();
@@ -546,7 +545,7 @@ it("counts checkout GET redirects once and excludes HEAD and prefetch", async ()
   const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("ok"));
   try {
     for (const [method, purpose] of [["HEAD", ""], ["GET", "prefetch"], ["GET", ""]]) {
-      const response = await callWorker(new Request("https://example.test/checkout/pro", {
+      const response = await callWorker(new Request("https://clearapprove.pistacks.com/checkout/pro", {
         method, headers: { "x-ops-telemetry-test": "1", "Sec-Purpose": purpose },
       }));
       expect(response.status).toBe(307);
@@ -558,4 +557,81 @@ it("counts checkout GET redirects once and excludes HEAD and prefetch", async ()
   } finally {
     spy.mockRestore();
   }
+});
+
+it.each(["/checkout/pro", "/checkout/enterprise", "/api/checkout/pro", "/api/checkout/enterprise"])(
+  "tracks %s once and negotiates unconfigured browser and JSON responses", async path => {
+    const url = "https://clearapprove.preps.in" + path;
+    const headers = { "x-ops-telemetry-test": "1", Accept: "text/html" };
+    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("ok"));
+    try {
+      const pro = path.endsWith("/pro");
+      const redirect = await callWorker(new Request(url, { headers }));
+      expect(redirect.status).toBe(307);
+      expect(redirect.headers.get("Location")).toBe(pro ? env.POLAR_CHECKOUT_PRO_URL : env.POLAR_CHECKOUT_ENTERPRISE_URL);
+      const disabled = { ...env };
+      Reflect.deleteProperty(disabled, "POLAR_CHECKOUT_PRO_URL");
+      Reflect.deleteProperty(disabled, "POLAR_CHECKOUT_ENTERPRISE_URL");
+      const browser = await callWorker(new Request(url, { headers }), disabled);
+      expect(browser.status).toBe(200);
+      expect(browser.headers.get("Content-Type")).toContain("text/html");
+      const html = await browser.text();
+      for (const part of ["Wise B2B", "mailto:", 'href="/"', pro ? "$19" : "$79"]) expect(html).toContain(part);
+      const api = await callWorker(new Request(url, { headers: { ...headers, Accept: "application/json" } }), disabled);
+      expect(api.status).toBe(503);
+      expect(await api.json()).toEqual({ error: "Checkout unavailable" });
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(String(spy.mock.calls[0][1]?.body))).toMatchObject({ route: path, stage: "upgrade_click" });
+    } finally {
+      spy.mockRestore();
+    }
+  }
+);
+
+it("excludes probes, crawlers, previews, notifications and malformed JSON", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("ok"));
+  const origin = "https://clearapprove.pistacks.com";
+  const params = { name: "compile_approval_rule", arguments: { prompt: SPEC_POLICY_PROMPT } };
+  const post = (id?: string) => JSON.stringify({ id, jsonrpc: "2.0", method: "tools/call", params });
+  try {
+    for (const [host, suffix, extra] of [
+      ["https://clearapprove.pistacks.com.example", "", {}], [origin, "?internal=1", {}],
+      [origin, "", { "x-pistack-synthetic": "true" }], [origin, "", { "x-pistack-internal": "1" }],
+      [origin, "", { "User-Agent": "PiStackVerifier" }], [origin, "", { "User-Agent": "GPTBot/1.0" }],
+      [origin, "?probe=1", {}],
+    ] as const) {
+      const headers = { "x-ops-telemetry-test": "1", ...extra };
+      await callWorker(new Request(host + "/mcp" + suffix, { method: "POST", headers, body: post("real") }));
+      await callWorker(new Request(host + "/checkout/pro" + suffix, { headers }));
+      expect(await (await callWorker(new Request(host + "/" + suffix, { headers }))).text()).not.toContain("/beacon.js");
+    }
+    const marked = JSON.stringify({ jsonrpc: "2.0", method: "tools/call", id: 5,
+      params: { ...params, _meta: { synthetic: true } } });
+    for (const body of ["{", post(), post("probe-123"), marked]) {
+      await callWorker(new Request(origin + "/mcp", { method: "POST", headers: { "x-ops-telemetry-test": "1" }, body }));
+    }
+    expect(spy).not.toHaveBeenCalled();
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it("returns the same upgrade metadata across discovery, success and repair", async () => {
+  const call = async (method: string, prompt?: string) => {
+    const params = { name: "compile_approval_rule", arguments: { prompt } };
+    const response = await callWorker(new Request("https://clearapprove.pistacks.com/mcp", {
+      method: "POST", body: JSON.stringify({ method, jsonrpc: "2.0", id: 3, params }),
+    }));
+    const result = await response.json<{ result?: { _meta: unknown }; error?: { data: { _meta: unknown } } }>();
+    return result.result?._meta ?? result.error?.data._meta;
+  };
+  const meta = await call("initialize");
+  expect(meta).toMatchObject({ upgrade: {
+    pro: { checkoutUrl: PRO, priceUsdMonthly: 19 }, enterprise: { checkoutUrl: ENTERPRISE, priceUsdMonthly: 79 },
+    wiseB2b: { invoiceUrl: WISE_B2B_INVOICE_URL },
+    limits: { workspace: { free: { maxUsers: 3 }, pro: { maxUsers: 50 }, enterprise: { maxUsers: "unlimited" } } },
+  } });
+  expect(await call("tools/list")).toEqual(meta);
+  expect(await call("tools/call", SPEC_POLICY_PROMPT)).toEqual(meta);
+  expect(await call("tools/call", "x")).toEqual(meta);
 });

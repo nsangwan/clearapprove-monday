@@ -70,7 +70,7 @@ describe("Approval simulations and native plans", () => {
     try {
       for (const background of ["1", "0"]) {
         const ctx = createExecutionContext();
-        const res = await worker.fetch(new Request("https://clearapprove.test/api/v1/verify-attachment", {
+        const res = await worker.fetch(new Request("https://clearapprove.preps.in/api/v1/verify-attachment", {
           method: "POST",
           headers: { "x-ops-telemetry-test": "1", "X-ClearApprove-Background": background },
           body: JSON.stringify({ documentText: "Total Fee: $1,800.00 USD", columns: { amountCents: 180000 }, preferDeterministicOnly: true }),
