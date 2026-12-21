@@ -43,19 +43,32 @@ async function authenticate(headers: Headers, body: Uint8Array, secret?: string)
   const message = new Uint8Array(prefix.length + body.length);
   message.set(prefix);
   message.set(body, prefix.length);
-  try {
-    const bytes = secret.startsWith("whsec_") ? decode(secret.slice(6)) : encoder.encode(secret);
-    if (!bytes.length) return false;
+  const candidates = signatures.split(/\s+/)
+    .filter(entry => /^v1,[A-Za-z0-9+/]{43}=$/.test(entry))
+    .map(entry => entry.slice(3))
+    .filter(value => btoa(atob(value)) === value)
+    .map(decode);
+  if (!candidates.length) return false;
+
+  // Polar may use the entire configured secret as UTF-8, including the prefix.
+  const keys = [encoder.encode(secret)];
+  if (secret.startsWith("whsec_")) {
+    try {
+      const decoded = decode(secret.slice(6));
+      if (decoded.length) keys.unshift(decoded);
+    } catch {
+      // A raw secret need not have a base64 suffix.
+    }
+  }
+  let valid = false;
+  for (const bytes of keys) {
     const key = await crypto.subtle.importKey("raw", bytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
     const expected = await crypto.subtle.sign("HMAC", key, message);
-    return signatures.split(/\s+/).some(entry => {
-      if (!/^v1,[A-Za-z0-9+/]{43}=$/.test(entry)) return false;
-      const signature = entry.slice(3);
-      return btoa(atob(signature)) === signature && crypto.subtle.timingSafeEqual(expected, decode(signature));
-    });
-  } catch {
-    return false;
+    for (const signature of candidates) {
+      valid = crypto.subtle.timingSafeEqual(expected, signature) || valid;
+    }
   }
+  return valid;
 }
 
 type Fields = Record<string, unknown>;
@@ -166,11 +179,10 @@ export class PolarPurchase extends DurableObject<Env> {
   // Use a separate object per order so reporting retries never replace a
   // subscription expiry alarm. Polar may redeliver with a new webhook ID.
   async queuePayment(tier: Entitlement["tier"]) {
-    await this.ctx.blockConcurrencyWhile(async () => {
-      const storage = this.ctx.storage;
-      if (await storage.get("reported")) return;
-      await storage.put("payment", tier);
-      await storage.setAlarm(Date.now() + 5000);
+    await this.ctx.storage.transaction(async tx => {
+      if (await tx.get("reported") || await tx.getAlarm() !== null) return;
+      await tx.put("payment", tier);
+      await tx.setAlarm(Date.now() + 5000);
     });
   }
 
@@ -183,12 +195,9 @@ export class PolarPurchase extends DurableObject<Env> {
             await reportPaidCheckout(tier);
           } catch {
             const attempts = (await this.ctx.storage.get<number>("attempts")) ?? 0;
-            if (attempts < 6) {
-              await this.ctx.storage.put("attempts", attempts + 1);
-              await this.ctx.storage.setAlarm(Date.now() + 30000 * 2 ** attempts);
-            } else {
-              console.error("Checkout telemetry retries exhausted");
-            }
+            // Keep retrying through extended outages, capped at one attempt per hour.
+            await this.ctx.storage.put("attempts", Math.min(attempts + 1, 7));
+            await this.ctx.storage.setAlarm(Date.now() + Math.min(30000 * 2 ** attempts, 3600000));
             return;
           }
           await this.ctx.storage.put("reported", true);
@@ -235,10 +244,7 @@ export async function applyChange(
   if (prior && !prior.accountId && change.accountId && !terminal && stale && !seen) {
     await storage.put({ current: { ...prior, accountId: change.accountId }, pending: true });
   }
-  const ok = await flushPurchase(storage, kv, purchases);
-  const saved = await storage.get<Entitlement>("current");
-  if (ok && saved?.state === "active" && !saved.accountId && purchases) return "unbound";
-  return ok;
+  return flushPurchase(storage, kv, purchases);
 }
 
 // Expire locally even if the final revoked webhook never arrives. Retry failed KV
@@ -287,10 +293,10 @@ export async function handlePolarWebhook(request: Request, env: Env) {
     }
     const type = event.type;
     if (typeof type !== "string") return reply(400);
-    if (!events.has(type)) return reply(204);
+    if (!events.has(type)) return reply(200);
     const data = fields(event.data);
     const plan = productFor(data, env);
-    if (!plan) return reply(204);
+    if (!plan) return reply(200);
     const id = identifier(data.id);
     const order = type.startsWith("order.");
     const sub = fields(data.subscription);
@@ -318,12 +324,15 @@ export async function handlePolarWebhook(request: Request, env: Env) {
       customerId: identifier(data.customer_id ?? customer.id),
       orderId: order ? id : undefined,
     });
+    // The 2026-10 webhook example omits billing_reason. Only the order's
+    // own checkout ID links this payment to checkout, not the subscription's.
+    const initialCheckout = data.billing_reason == null
+      ? !!identifier(data.checkout_id)
+      : data.billing_reason === "purchase" || data.billing_reason === "subscription_create";
     if (ok && isProductionRequest(request) && type === "order.paid" && data.paid === true && data.status === "paid" &&
-        typeof data.total_amount === "number" && data.total_amount > 0 &&
-        (data.billing_reason === "purchase" || data.billing_reason === "subscription_create")) {
+        typeof data.total_amount === "number" && data.total_amount > 0 && initialCheckout) {
       await env.POLAR_PURCHASES.getByName(`payment:${id}`).queuePayment(plan.tier);
     }
-    if (ok === "unbound") return reply(422);
     return reply(ok ? 200 : 503);
   } catch {
     // Never forward request data or storage exceptions to application telemetry.

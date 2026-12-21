@@ -1,4 +1,3 @@
-import * as telemetry from "../src/opsTelemetry";
 import { env } from "cloudflare:workers";
 import { createExecutionContext, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -20,12 +19,12 @@ beforeEach(() => {
 });
 
 async function send(body = raw, options: {
-  endpoint?: string; id?: string; offset?: number; configured?: string; signed?: string; signature?: string;
+  endpoint?: string; id?: string; offset?: number; configured?: string; signingKey?: string; signed?: string; signature?: string;
 } = {}) {
   const id = options.id ?? crypto.randomUUID();
   const time = String(Math.floor(Date.now() / 1000) + (options.offset ?? 0));
   const encode = (value: string) => new TextEncoder().encode(value);
-  const key = await crypto.subtle.importKey("raw", encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const key = await crypto.subtle.importKey("raw", encode(options.signingKey ?? secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const mac = await crypto.subtle.sign("HMAC", key, encode(`${id}.${time}.${options.signed ?? body}`));
   const signature = btoa(String.fromCharCode(...new Uint8Array(mac)));
   return worker.fetch(new Request(options.endpoint ?? url, { method: "POST", body, headers: {
@@ -81,7 +80,17 @@ it.each([
   { checkout_link_slug: "polar_cl_foreign" },
   { checkout: { product_id: "foreign" } },
 ])("ignores unscoped and conflicting products %j", async extra => {
-  expect((await send(JSON.stringify({ type: "order.paid", data: { ...order, ...extra } }))).status).toBe(204);
+  expect((await send(JSON.stringify({ type: "order.paid", data: { ...order, ...extra } }))).status).toBe(200);
+  expect(await read(`order:${order.id}`)).toBeNull();
+});
+
+it.each(["clé-测试", "whsec_" + btoa(secret)])("accepts literal UTF-8 signing keys (%#)", async key => {
+  expect((await send(raw, { configured: key, signingKey: key })).status).toBe(200);
+  expect(await read(`order:${order.id}`)).toMatchObject({ state: "active" });
+});
+
+it("acknowledges unhandled signed events without granting access", async () => {
+  await event("order.created", order);
   expect(await read(`order:${order.id}`)).toBeNull();
 });
 
@@ -201,9 +210,9 @@ it("applies signed purchases to authenticated board limits immediately and falls
   expect(await board()).toEqual(["free", "free", 3, 25000]);
 });
 
-it("flags unbound purchases and accepts a linked order without overriding subscription state", async () => {
+it("acknowledges unbound purchases and accepts a linked order without overriding subscription state", async () => {
   const data = { ...sub, custom_field_data: undefined };
-  expect((await send(JSON.stringify({ type: "subscription.active", data }))).status).toBe(422);
+  expect((await send(JSON.stringify({ type: "subscription.active", data }))).status).toBe(200);
   await event("order.paid", { ...order, custom_field_data: { monday_account_id: "111555" }, product_id: sub.product_id, subscription_id: sub.id });
   const account = env.POLAR_PURCHASES.getByName("account:111555");
   expect(await account.accountTier("111555")).toBe("enterprise");
@@ -258,21 +267,38 @@ it("ignores foreign and stale native plans when resolving a production subscript
   });
 });
 
-it("reports each signed initial paid checkout once, excluding renewals and free orders", async () => {
-  const paid = { ...order, paid: true, status: "paid", total_amount: 1900, billing_reason: "subscription_create" };
+it.each(["subscription_create", undefined])("reports each initial checkout once despite Ops outages (reason %s)", async billing_reason => {
+  const paid = { ...order, paid: true, status: "paid", total_amount: 1900, billing_reason, checkout_id: "checkout-1" };
   const payment = env.POLAR_PURCHASES.getByName(`payment:${paid.id}`);
   await event("order.paid", { ...paid, total_amount: 0 });
   await event("order.paid", { ...paid, billing_reason: "subscription_cycle" });
+  await event("order.paid", { ...paid, billing_reason: undefined, checkout_id: null,
+    subscription: { checkout_id: "old-checkout" } });
   expect(await runDurableObjectAlarm(payment)).toBe(false);
-  const spy = vi.spyOn(telemetry, "reportPaidCheckout").mockRejectedValueOnce(new Error("offline"))
-    .mockResolvedValue(undefined);
+  const spy = vi.spyOn(globalThis, "fetch")
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockImplementation(async () => new Response(null, { status: 503 }));
   try {
     await Promise.all([event("order.paid", paid), event("order.paid", paid)]);
-    expect(await runDurableObjectAlarm(payment)).toBe(true);
+    expect(spy).not.toHaveBeenCalled();
+    for (let attempt = 0; attempt < 8; attempt++) {
+      expect(await runDurableObjectAlarm(payment)).toBe(true);
+    }
+    expect(await read(`order:${paid.id}`)).toMatchObject({ state: "active" });
+    spy.mockResolvedValueOnce(new Response(null, { status: 202 }));
     expect(await runDurableObjectAlarm(payment)).toBe(true);
     await event("order.paid", paid);
     expect(await runDurableObjectAlarm(payment)).toBe(false);
-    expect(spy.mock.calls).toEqual([["pro"], ["pro"]]);
+    expect(spy).toHaveBeenCalledTimes(9);
+    for (const [target, init] of spy.mock.calls) {
+      expect(target).toBe("https://ops.pistacks.com/v1/event");
+      expect(init?.redirect).toBe("manual");
+      expect(new Headers(init?.headers).has("User-Agent")).toBe(false);
+      expect(JSON.parse(String(init?.body))).toEqual({
+        app: "clearapprove-monday", kind: "funnel", stage: "checkout_paid",
+        route: "/api/webhooks/polar", context: "pro", isBot: false,
+      });
+    }
   } finally {
     spy.mockRestore();
   }

@@ -228,8 +228,7 @@ export function shouldSkipOpsFetch(request?: Request): boolean {
 
 // A verified payment is a conversion even though Polar sends it server-side.
 export async function reportPaidCheckout(tier: "pro" | "enterprise") {
-  if (shouldSkipOpsFetch()) return;
-  const response = await fetchWithoutRedirect(OPS_INGEST_URL, {
+  const response = await fetchWithoutRedirect("https://ops.pistacks.com/v1/event", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     signal: AbortSignal.timeout(5000),
@@ -238,6 +237,7 @@ export async function reportPaidCheckout(tier: "pro" | "enterprise") {
       context: tier, isBot: false,
     }),
   });
+  void response.body?.cancel().catch(() => {});
   if (!response.ok) throw new Error("Checkout telemetry unavailable");
 }
 
