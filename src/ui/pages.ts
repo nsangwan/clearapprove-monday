@@ -1,3 +1,4 @@
+import { feedback, retention } from "./feedback";
 import { presets } from "../shared/presets";
 import { CLIENT_BUNDLE_ETAG } from "./client-bundle.generated";
 import { CLEARAPPROVE_BASE_URL, renderDemoVideoBodyHtml, renderPricingBodyHtml, SUPPORT_EMAIL } from "./marketplace";
@@ -67,6 +68,7 @@ function renderDocumentShell(params: {
   </main>
 
   <footer class="footer-bar">
+    <span>${retention}</span>
     <span>ClearApprove for monday.com v1.0.0 • Powered by Cloudflare Workers, SQLite Durable Objects &amp; Deterministic Rule ASTs</span>
     <span>
       <a href="https://pistacks.com">PiStack</a> •
@@ -90,7 +92,8 @@ function renderDocumentShell(params: {
 }
 
 export function renderWorkspacePage(
-  mode: "overview" | "item-view" | "board-view"
+  mode: "overview" | "item-view" | "board-view",
+  requiresSession = false
 ): string {
   const defaultTab = mode === "board-view" ? "board" : "item";
   const defaultPrompt =
@@ -124,7 +127,7 @@ export function renderWorkspacePage(
         </div>`;
 
   const bodyHtml = `
-    <div id="clearapprove-workspace">
+    <div id="clearapprove-workspace" data-requires-session="${requiresSession}">
       ${heroIntro}
       <section id="approval-result" class="card approval-result" hidden aria-label="Approval result">
         <div role="status">
@@ -140,6 +143,7 @@ export function renderWorkspacePage(
             <li>Cryptographic SHA-256 audit trail and immutable approval certificates for SOC 2 and finance audits</li>
           </ul>
           <a class="btn btn--primary" href="/monday-pricing" data-upgrade-cta="post-approval-result">View Pro pricing on monday.com</a>
+          ${feedback}
         </aside>
       </section>
 
@@ -660,6 +664,7 @@ export function renderPricingPage(): string {
     description:
       "ClearApprove native monday.com Marketplace seat-tier pricing ($0 Free, $19 Team, $39 Pro, $79 Enterprise) with zero external checkout links and zero historical audit lockout.",
     activeRoute: "pricing",
+    includeClientBundle: true,
     bodyHtml: renderPricingBodyHtml(),
   });
 }
@@ -670,6 +675,7 @@ export function renderDemoVideoPage(): string {
     description:
       "Zero-login self-playing 3-step visual walkthrough of ClearApprove's plain-English rule compiler, deterministic 5-item routing proof table, inline SOW verifier, and SHA-256 monday.com sync.",
     activeRoute: "demo-video",
+    includeClientBundle: true,
     bodyHtml: renderDemoVideoBodyHtml(),
   });
 }
@@ -683,11 +689,13 @@ function escapeHtml(text: string): string {
     .replace(/'/g, "&#39;");
 }
 
-export function renderInvoiceFallback(plan: { name: string; priceUsdMonthly: number }) {
-  const subject = encodeURIComponent(`Wise B2B invoice for ${plan.name}`);
+export function renderInvoiceFallback(plan?: { name: string; priceUsdMonthly: number }) {
+  const subject = encodeURIComponent(`Wise B2B invoice for ${plan?.name ?? "ClearApprove"}`);
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${plan.name} | Wise B2B invoice</title><link rel="icon" href="data:,">
+<link rel="stylesheet" href="/styles.css">
+<script src="/app.js?v=${encodeURIComponent(CLIENT_BUNDLE_ETAG)}" defer></script>
+<title>${plan?.name ?? "ClearApprove"} | Wise B2B invoice</title><link rel="icon" href="data:,">
 <style>
 body{margin:0;background:#f2f6f6;color:#173538;font:16px/1.55 system-ui,sans-serif}
 main{max-width:30rem;margin:clamp(24px,10vh,108px) auto;padding:clamp(22px,5vw,48px);background:white;border-top:5px solid #08766a;box-shadow:0 12px 40px #1735380d}
@@ -697,10 +705,12 @@ strong,a{color:#08665d}p{margin:20px 0}
 small{display:block;margin:10px 0 30px;color:#476366}
 </style></head><body><main>
 <strong>Wise B2B invoice</strong>
-<h1>${plan.name}</h1>$${plan.priceUsdMonthly} USD per month
-<p>Card checkout is unavailable. To request an invoice, email us your legal company name, billing country and monday.com account ID.</p>
+${plan ? `<h1>${plan.name}</h1>$${plan.priceUsdMonthly} USD per month` : "<h1>ClearApprove</h1>"}
+<p>${plan ? "Card checkout is unavailable. " : ""}To request an invoice, email us your legal company name, billing country, monday.com account ID and requested plan (Pro or Enterprise).</p>
 <a class="email" href="mailto:${SUPPORT_EMAIL}?subject=${subject}">Request an invoice</a>
+${feedback}
 <small>${SUPPORT_EMAIL} · Omit payment details.</small>
 <a href="/">← Back to ClearApprove</a>
+<small>${retention}</small>
 </main></body></html>`;
 }

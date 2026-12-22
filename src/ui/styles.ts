@@ -289,6 +289,8 @@ a:focus-visible,
 }
 
 /* Status pills */
+.prose-doc .badge, .demo-stage .badge { white-space: normal; max-width: 100%; border-radius: var(--radius-sm); }
+
 .badge {
   display: inline-flex;
   align-items: center;
@@ -329,6 +331,30 @@ a:focus-visible,
 }
 
 /* Buttons — Descriptive, accessible touch targets */
+.price-offer, .approval-result aside, main:has(> .email) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+.price-feedback {
+  margin: 14px 0 0;
+  width: 100%;
+  max-width: 24rem;
+  font-size: .9rem;
+  color: var(--text);
+}
+.price-feedback summary { cursor: pointer; color: #0059ad; font-weight: 600; }
+.price-feedback summary:hover { text-decoration: underline; }
+.price-feedback form { display: grid; gap: .8rem; padding-top: 1rem; grid-template-columns: minmax(0,1fr); }
+.price-feedback label { display: grid; gap: .25rem; font-weight: 600; }
+.price-feedback :is(input,textarea) {
+  min-width: 0; width: 100%; padding: .6rem; font: 400 1rem system-ui;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+}
+.price-feedback button { justify-self: start; }
+.price-feedback [role=status]:empty { display: none; }
+
 .btn-row {
   display: flex;
   flex-wrap: wrap;

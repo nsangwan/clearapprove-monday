@@ -41,6 +41,32 @@ const PERSONAS: Record<string, { userId: string; userName: string; role: string 
   "Procurement Lead": { userId: "usr-proc-1", userName: "Hannah Abbott", role: "Procurement Lead" },
 };
 
+function setupFeedback() {
+  for (const form of document.querySelectorAll<HTMLFormElement>(".price-feedback form")) {
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      const button = form.querySelector("button")!;
+      const status = form.querySelector<HTMLElement>("[role=status]")!;
+      if (button.disabled) return;
+      button.disabled = true;
+      status.textContent = "Sending…";
+      try {
+        const response = await fetch("/api/price-feedback", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(Object.fromEntries(new FormData(form))),
+        });
+        if (!response.ok) throw new Error();
+        form.reset();
+        status.textContent = "Thanks for sharing your price.";
+      } catch {
+        status.textContent = "We couldn’t send your feedback. Please try again.";
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+}
+
 class ClearApproveClientApp {
   private bridge = new MondaySdkBridge();
   private mondayCtx!: MondayIframeContext;
@@ -51,6 +77,7 @@ class ClearApproveClientApp {
   private lastCompiledRulePrompt: string = "";
 
   async boot(): Promise<void> {
+    setupFeedback();
     const root = document.getElementById("clearapprove-workspace");
     if (!root) return;
 
@@ -83,6 +110,10 @@ class ClearApproveClientApp {
     });
 
     this.wireControls();
+    if (root.dataset.requiresSession === "true" && !this.mondayCtx.sessionToken) {
+      this.showStatusBanner("Open ClearApprove in monday.com to load your board.", "info");
+      return;
+    }
     await this.refreshBoard();
 
     // Pre-run the 5-item Plain-English Rule Compiler dry-run on Board View so reviewers see live proof immediately

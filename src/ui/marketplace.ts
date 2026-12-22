@@ -1,3 +1,4 @@
+import { feedback } from "./feedback";
 /**
  * monday.com Marketplace Native Pricing, Self-Playing HTML5/SVG Demo Walkthrough,
  * and Crawler/LLM Discovery Routes for ClearApprove (App ID 13051650).
@@ -22,7 +23,7 @@ export function renderPricingBodyHtml(): string {
         <strong>Contractual Zero Historical Audit Lockout Guarantee:</strong> Downgrading to Free ($0/mo) or reaching your active seat cap never locks read access or CSV export of your historical approval decisions and SHA-256 hash chain.
       </div>
 
-      <div tabindex="0" role="region" aria-labelledby="monday-pricing-caption" class="table-wrapper" style="margin-block:1.25rem;">
+      <div tabindex="0" role="region" aria-labelledby="monday-pricing-caption" class="table-wrapper" style="margin-block:1.25rem 0;">
         <table class="data-table" style="--label-2:'Active Users';--label-3:'Monthly Price';--label-4:'Included Workers AI';--label-5:'What Happens on Use & Why It Matters';">
           <caption id="monday-pricing-caption">Native monday.com seat-tier pricing plans billed directly through monday.com Marketplace monetization</caption>
           <thead>
@@ -67,6 +68,7 @@ export function renderPricingBodyHtml(): string {
         </table>
       </div>
 
+      ${feedback}
       <h2>How Native monday.com Billing Works</h2>
       <ul>
         <li><strong>Upgrade or Change Plans Inside monday.com:</strong> Open ClearApprove inside your monday.com workspace and select your seat tier in monday.com's native plan selector — charges appear on your existing monday.com invoice.</li>
@@ -346,7 +348,10 @@ Audit CSV   : /api/v1/audit/export.csv (ALWAYS UNLOCKED on Free &amp; Paid)</div
         <div class="btn-row" style="margin-block-start:1.25rem;">
           <a class="btn btn--primary" href="/board-view">Try Live Rule Compiler &amp; 5-Item Proof Table Now</a>
           <a class="btn" href="/item-view">Open Interactive Item View &amp; Inline File Verifier</a>
-          <a class="btn" href="/pricing">View Native monday.com Seat Pricing</a>
+          <div class="price-offer">
+            <a class="btn" href="/pricing">View Native monday.com Seat Pricing</a>
+            ${feedback}
+          </div>
         </div>
       </div>
     </section>

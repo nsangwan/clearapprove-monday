@@ -1,3 +1,4 @@
+import { capture, isRealItem, priceFeedback, type Run } from "./evals";
 import { handlePolarWebhook } from "./polarWebhook";
 export { PolarPurchase } from "./polarWebhook";
 import manifestJson from "../monday-app-manifest.json";
@@ -20,7 +21,7 @@ import type {
   SubscriptionPlanId,
 } from "./shared/types";
 import { CLIENT_BUNDLE_ETAG, CLIENT_BUNDLE_JS } from "./ui/client-bundle.generated";
-import { SUPPORT_EMAIL, buildLlmsTxt, buildRobotsTxt, buildSitemapXml } from "./ui/marketplace";
+import { buildLlmsTxt, buildRobotsTxt, buildSitemapXml } from "./ui/marketplace";
 import {
   OPS_BEACON,
   renderDemoVideoPage,
@@ -78,6 +79,7 @@ const router = {
     const url = new URL(request.url);
     const { pathname } = url;
 
+    if (pathname === "/api/price-feedback") return priceFeedback(request, env.OPS_EVAL_INGEST_TOKEN);
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
@@ -86,10 +88,9 @@ const router = {
       // --- Static & Marketplace HTML Routes ---
       if (request.method === "GET") {
         if (pathname === "/" && url.searchParams.get("upgrade") === "wise") {
-          return new Response(
-            `ClearApprove Wise B2B invoice request\nEmail ${SUPPORT_EMAIL} with subject "ClearApprove Wise invoice". Include your legal company name, billing country, monday.com account ID and requested plan (Pro or Enterprise). Do not send payment credentials.\n`,
-            { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } }
-          );
+          return new Response(renderInvoiceFallback(), {
+            headers: { ...HTML_SECURITY_HEADERS, "Cache-Control": "no-store" },
+          });
         }
         const checkout = /^\/(?:api\/)?checkout\/(pro|enterprise)$/.exec(pathname);
         if (checkout) {
@@ -110,13 +111,13 @@ const router = {
           });
         }
         if (pathname === "/") {
-          return htmlResponse(renderWorkspacePage("overview"));
+          return htmlResponse(renderWorkspacePage("overview", !!env.MONDAY_SIGNING_SECRET?.trim()));
         }
         if (pathname === "/item-view") {
-          return htmlResponse(renderWorkspacePage("item-view"));
+          return htmlResponse(renderWorkspacePage("item-view", !!env.MONDAY_SIGNING_SECRET?.trim()));
         }
         if (pathname === "/board-view") {
-          return htmlResponse(renderWorkspacePage("board-view"));
+          return htmlResponse(renderWorkspacePage("board-view", !!env.MONDAY_SIGNING_SECRET?.trim()));
         }
         if (pathname === "/pricing" || pathname === "/monday-pricing") {
           return htmlResponse(renderPricingPage());
@@ -265,8 +266,9 @@ const router = {
         const session = await resolveRequestSession(request, env.MONDAY_SIGNING_SECRET);
 
         const background = request.headers.get("X-ClearApprove-Background") === "1";
-        const recordRun = () => {
+        const recordRun = (run: Run) => {
           if (background) return;
+          if (session.authMode === "monday_jwt") capture(ctx, request, env.OPS_EVAL_INGEST_TOKEN, run);
           emitOps(ctx, request, {
             app: OPS_APP,
             kind: "funnel",
@@ -328,7 +330,7 @@ const router = {
               stages: body.stages,
             })
           );
-          recordRun();
+          recordRun({ action: "create", items: [wf], stages: wf.stages.length });
           return jsonResponse({ workflow: wf }, 201);
         }
 
@@ -369,7 +371,7 @@ const router = {
               isAdminOverride: body.isAdminOverride,
             })
           );
-          recordRun();
+          recordRun({ action: "decide", items: [outcome.workflow], stages: outcome.workflow.stages.length });
           return jsonResponse(outcome);
         }
 
@@ -394,7 +396,7 @@ const router = {
               updatedAmountCents: body.updatedAmountCents,
             })
           );
-          recordRun();
+          recordRun({ action: "resubmit", items: [wf], stages: wf.stages.length });
           return jsonResponse({ workflow: wf });
         }
 
@@ -422,7 +424,11 @@ const router = {
               preferDeterministicOnly: body.preferDeterministicOnly,
             })
           );
-          recordRun();
+          const realRows = compiled.proofTable.filter(isRealItem);
+          recordRun({
+            action: "compile", items: realRows, passed: compiled.validationPassed,
+            changed: realRows.filter(row => row.changed).length,
+          });
           if (!background && !compiled.validationPassed) {
             emitOps(ctx, request, {
               app: OPS_APP,
@@ -498,7 +504,8 @@ const router = {
               enforceHardAiQuotaOnQuestion: body.enforceHardAiQuotaOnQuestion,
             })
           );
-          recordRun();
+          recordRun({ action: "verify", items: [body], findings: verified.crossCheck.findings.length,
+            passed: verified.crossCheck.overallSeverity === "matched" });
           if (!background && verified.crossCheck.overallSeverity !== "matched") {
             const firstFinding =
               verified.crossCheck.findings.find((f) => f.code !== "ALL_CHECKS_MATCHED") ??

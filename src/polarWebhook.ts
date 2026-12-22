@@ -1,3 +1,4 @@
+import { readBody } from "./readBody";
 import { sha256Hex } from "./audit/hash-chain";
 import { isProductionRequest, reportPaidCheckout } from "./opsTelemetry";
 import { DurableObject } from "cloudflare:workers";
@@ -9,24 +10,6 @@ const events = new Set([
   "order.paid", "order.refunded", "subscription.created", "subscription.active",
   "subscription.updated", "subscription.canceled", "subscription.revoked",
 ]);
-
-async function readBody(request: Request) {
-  if (Number(request.headers.get("content-length")) > limit) return null;
-  const reader = request.body?.getReader();
-  if (!reader) return new Uint8Array();
-  const bytes = new Uint8Array(limit);
-  let size = 0;
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) return bytes.subarray(0, size);
-    if (size + value.length > limit) {
-      void reader.cancel().catch(() => {});
-      return null;
-    }
-    bytes.set(value, size);
-    size += value.length;
-  }
-}
 
 function decode(value: string) {
   return Uint8Array.from(atob(value), c => c.charCodeAt(0));
@@ -285,7 +268,7 @@ const reply = (status: number) => new Response(null, { status });
 export async function handlePolarWebhook(request: Request, env: Env) {
   if (request.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } });
   try {
-    const body = await readBody(request);
+    const body = await readBody(request, limit);
     if (!body) return reply(413);
     if (!await authenticate(request.headers, body, env.POLAR_WEBHOOK_SECRET)) return reply(401);
     let event: Fields;

@@ -1,3 +1,4 @@
+import { capture, type Run } from "./evals";
 import { compileRuleDeterministically } from "./ai/compile-rule";
 import { OPS_APP, emitOps } from "./opsTelemetry";
 import {
@@ -398,7 +399,7 @@ async function readBoundedText(request: Request, maxBytes: number): Promise<stri
 export async function handleMcpPostJsonRpc(
   request: Request,
   ctx?: ExecutionContext,
-  env?: PolarEnvBindings
+  env?: PolarEnvBindings & Pick<Env, "OPS_EVAL_INGEST_TOKEN">
 ): Promise<Response> {
   const upgrade = mcpUpgrade(env);
   const errorMeta = { isError: true, upgrade, _meta: { upgrade, limits } };
@@ -559,13 +560,18 @@ export async function handleMcpPostJsonRpc(
       });
     }
 
-    const recordSuccess = () => {
+    const recordSuccess = (run?: Run) => {
       if (typeof rpcId !== "string" && !Number.isFinite(rpcId)) return;
       if (typeof rpcId === "string" && /^(?:probe|synthetic|smoke|healthcheck)(?:[-_:]|$)/i.test(rpcId)) return;
       for (const meta of [body._meta, params._meta]) {
         if (isPlainObject(meta) && ["probe", "synthetic", "internal"].some(key =>
           meta[key] === true || meta[key] === 1 || meta[key] === "1" || meta[key] === "true"
         )) return;
+      }
+      if (run && !/^(?:sample|demo|qa|preview|internal)(?:[-_:]|$)/i.test(String(rpcId)) &&
+          ![body._meta, params._meta].some(meta => isPlainObject(meta) &&
+            ["sample", "demo", "qa", "preview"].some(key => meta[key]))) {
+        capture(ctx, request, env?.OPS_EVAL_INGEST_TOKEN, run);
       }
       emitOps(ctx, request, {
         app: OPS_APP,
@@ -725,7 +731,7 @@ export async function handleMcpPostJsonRpc(
 
       const proofTable = dryRunRuleAST(validation.ast, sampleItems);
       const changedCount = proofTable.filter((row) => row.changed).length;
-      recordSuccess();
+      recordSuccess(args.sampleItems ? { action: "compile_approval_rule", items: sampleItems, changed: changedCount } : undefined);
       const structuredContent = {
         ast: validation.ast,
         validationPassed: true,
@@ -920,7 +926,7 @@ export async function handleMcpPostJsonRpc(
 
         const evaluated = evaluateRuleAST(validatedAst, check.item);
         const stagesSummary = summarizeStages(evaluated.outcome.mode, evaluated.outcome.stages);
-        recordSuccess();
+        recordSuccess({ action: "evaluate_approval_routing", items: [check.item], stages: evaluated.outcome.stages.length });
         const structuredContent = {
           ruleSource,
           validationPassed: true,
@@ -1002,7 +1008,8 @@ export async function handleMcpPostJsonRpc(
       }
 
       const proofTable = dryRunRuleAST(validatedAst, normalizedItems);
-      recordSuccess();
+      recordSuccess({ action: "evaluate_approval_routing", items: normalizedItems,
+        changed: proofTable.filter(row => row.changed).length });
       const structuredContent = {
         ruleSource,
         validationPassed: true,
