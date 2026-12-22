@@ -521,6 +521,8 @@ it("does not count discovery or schema-invalid arguments as tool runs", async ()
     const item = { itemId: "1", itemName: "Paper", amount: 12, department: "IT", vendorTier: "New" };
     for (const [method, name, args] of [
       ["initialize"], ["tools/list"], ["notifications/initialized"], ["ping"],
+      ["tools/call", "compile_approval_rule", { prompt: 42 }],
+      ["tools/call", "evaluate_approval_routing", { items: [item, { ...item, amount: "12" }] }],
       ["tools/call", "compile_approval_rule", { sampleItems: "invalid" }],
       ["tools/call", "compile_approval_rule", { sampleItem: [item] }],
       ["tools/call", "evaluate_approval_routing", { item, items: [] }],
@@ -541,19 +543,58 @@ it("does not count discovery or schema-invalid arguments as tool runs", async ()
   }
 });
 
-it("counts checkout GET redirects once and excludes HEAD and prefetch", async () => {
+const navigation = {
+  "x-ops-telemetry-test": "1", "User-Agent": "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Safari/605.1.15",
+  "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document", "Sec-Fetch-User": "?1",
+  "Sec-Fetch-Site": "cross-site", Accept: "text/html",
+};
+
+it("redirects without counting or setting cookies for inactive, automated or speculative visits", async () => {
   const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("ok"));
   try {
-    for (const [method, purpose] of [["HEAD", ""], ["GET", "prefetch"], ["GET", ""]]) {
-      const response = await callWorker(new Request("https://clearapprove.pistacks.com/checkout/pro", {
-        method, headers: { "x-ops-telemetry-test": "1", "Sec-Purpose": purpose },
-      }));
+    for (const [name, value] of [
+      ["HEAD", ""], ["Sec-Fetch-User", ""], ["Sec-Fetch-User", "?0"], ["Sec-Fetch-Site", "unknown"],
+      ["Sec-Fetch-Mode", "cors"], ["Sec-Fetch-Dest", "iframe"], ["Sec-Purpose", "prefetch"],
+      ["Purpose", "prerender"], ["X-Moz", "prefetch"], ["User-Agent", "Mozilla/5.0 Googlebot"],
+      ["User-Agent", "curl/8"], ["x-pistack-internal", "1"],
+    ]) {
+      const headers = new Headers(navigation);
+      if (value) headers.set(name, value);
+      else headers.delete(name);
+      const response = await callWorker(new Request(PRO, { method: name === "HEAD" ? "HEAD" : "GET", headers }));
       expect(response.status).toBe(307);
+      expect(response.headers.has("Set-Cookie")).toBe(false);
+    }
+    expect(spy).not.toHaveBeenCalled();
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it("deduplicates across plans and aliases for 30 seconds and scrubs both referrer copies", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("ok"));
+  try {
+    const headers = { ...navigation, Referer: "https://user:pass@example.org/pricing?private=1#fragment" };
+    const first = await callWorker(new Request(PRO, { headers }));
+    const cookie = first.headers.get("Set-Cookie");
+    expect(cookie).toBe("__Host-clearapprove_checkout=1; Path=/; Max-Age=30; HttpOnly; Secure; SameSite=Lax");
+    for (const url of [PRO, ENTERPRISE, PRO.replace("/checkout", "/api/checkout"), ENTERPRISE.replace("/checkout", "/api/checkout")]) {
+      const repeat = await callWorker(new Request(url, {
+        headers: { ...headers, Cookie: "other=1; " + cookie?.split(";")[0] },
+      }));
+      expect(repeat.status).toBe(307);
+      expect(repeat.headers.has("Set-Cookie")).toBe(false);
     }
     expect(spy).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(String(spy.mock.calls[0][1]?.body))).toMatchObject({
-      stage: "upgrade_click", route: "/checkout/pro",
+    const init = spy.mock.calls[0][1];
+    expect(new Headers(init?.headers).get("Referer")).toBe("https://example.org/pricing");
+    expect(JSON.parse(String(init?.body))).toMatchObject({
+      stage: "upgrade_click", route: "/checkout/pro", referrer: "https://example.org/pricing",
     });
+    await callWorker(new Request(PRO, { headers: { ...headers, Referer: "invalid?private=1" } }));
+    const next = spy.mock.calls[1][1];
+    expect(new Headers(next?.headers).has("Referer")).toBe(false);
+    expect(JSON.parse(String(next?.body))).not.toHaveProperty("referrer");
   } finally {
     spy.mockRestore();
   }
@@ -562,7 +603,7 @@ it("counts checkout GET redirects once and excludes HEAD and prefetch", async ()
 it.each(["/checkout/pro", "/checkout/enterprise", "/api/checkout/pro", "/api/checkout/enterprise"])(
   "tracks %s once and negotiates unconfigured browser and JSON responses", async path => {
     const url = "https://clearapprove.preps.in" + path;
-    const headers = { "x-ops-telemetry-test": "1", Accept: "text/html" };
+    const headers = navigation;
     const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("ok"));
     try {
       const pro = path.endsWith("/pro");
@@ -630,6 +671,13 @@ it("returns the same upgrade metadata across discovery, success and repair", asy
     pro: { checkoutUrl: PRO, priceUsdMonthly: 19 }, enterprise: { checkoutUrl: ENTERPRISE, priceUsdMonthly: 79 },
     wiseB2b: { invoiceUrl: WISE_B2B_INVOICE_URL },
     limits: { workspace: { free: { maxUsers: 3 }, pro: { maxUsers: 50 }, enterprise: { maxUsers: "unlimited" } } },
+  } });
+  const card = await callWorker(new Request("https://clearapprove.preps.in/.well-known/mcp/server-card.json"));
+  expect((await card.json<{ _meta: unknown }>())._meta).toEqual(meta);
+  expect(JSON.stringify(meta)).not.toContain("polar.sh");
+  expect(meta).toMatchObject({ upgrade: {
+    pro: { startUrl: PRO }, enterprise: { startUrl: ENTERPRISE },
+    wiseB2b: { invoiceUrl: "https://clearapprove.pistacks.com/?upgrade=wise" },
   } });
   expect(await call("tools/list")).toEqual(meta);
   expect(await call("tools/call", SPEC_POLICY_PROMPT)).toEqual(meta);

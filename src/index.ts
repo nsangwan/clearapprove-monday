@@ -33,7 +33,7 @@ import {
   renderWorkspacePage,
 } from "./ui/pages";
 import { APP_STYLES_CSS } from "./ui/styles";
-import { OPS_APP, allowsTelemetry, emitOps, sanitizeOpsMessage } from "./opsTelemetry";
+import { OPS_APP, allowsTelemetry, emitOps, sanitizeOpsMessage, trackCheckout } from "./opsTelemetry";
 
 export { ApprovalBoardDO };
 
@@ -104,13 +104,10 @@ const router = {
               headers: { ...HTML_SECURITY_HEADERS, ...headers },
             });
           }
-          if (!head) {
-            emitOps(ctx, request, {
-              app: OPS_APP, kind: "funnel", stage: "upgrade_click", route: pathname,
-              context: "polar_redirect",
-            });
-          }
-          return new Response(null, { status: 307, headers: { Location: target, "Cache-Control": "no-store" } });
+          return new Response(null, {
+            status: 307,
+            headers: { Location: target, "Cache-Control": "no-store", ...(head ? {} : trackCheckout(ctx, request, pathname)) },
+          });
         }
         if (pathname === "/") {
           return htmlResponse(renderWorkspacePage("overview"));

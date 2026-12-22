@@ -1,3 +1,4 @@
+import { sha256Hex } from "../src/audit/hash-chain";
 import { env } from "cloudflare:workers";
 import { createExecutionContext, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -290,10 +291,12 @@ it.each(["subscription_create", undefined])("reports each initial checkout once 
     await event("order.paid", paid);
     expect(await runDurableObjectAlarm(payment)).toBe(false);
     expect(spy).toHaveBeenCalledTimes(9);
+    const expectedKey = await sha256Hex(`clearapprove-monday:checkout_paid:${payment.id.toString()}`);
     for (const [target, init] of spy.mock.calls) {
       expect(target).toBe("https://ops.pistacks.com/v1/event");
       expect(init?.redirect).toBe("manual");
       expect(new Headers(init?.headers).has("User-Agent")).toBe(false);
+      expect(new Headers(init?.headers).get("Idempotency-Key")).toBe(expectedKey);
       expect(JSON.parse(String(init?.body))).toEqual({
         app: "clearapprove-monday", kind: "funnel", stage: "checkout_paid",
         route: "/api/webhooks/polar", context: "pro", isBot: false,

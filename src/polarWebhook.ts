@@ -1,3 +1,4 @@
+import { sha256Hex } from "./audit/hash-chain";
 import { isProductionRequest, reportPaidCheckout } from "./opsTelemetry";
 import { DurableObject } from "cloudflare:workers";
 import { DEFAULT_POLAR_ENTERPRISE_CHECKOUT_URL, DEFAULT_POLAR_PRO_CHECKOUT_URL } from "./polar";
@@ -192,7 +193,9 @@ export class PolarPurchase extends DurableObject<Env> {
       if (tier) {
         if (!await this.ctx.storage.get("reported")) {
           try {
-            await reportPaidCheckout(tier);
+            // The payment DO is unique per order and stable across retries and deployments.
+            const key = await sha256Hex(`clearapprove-monday:checkout_paid:${this.ctx.id.toString()}`);
+            await reportPaidCheckout(tier, key);
           } catch {
             const attempts = (await this.ctx.storage.get<number>("attempts")) ?? 0;
             // Keep retrying through extended outages, capped at one attempt per hour.

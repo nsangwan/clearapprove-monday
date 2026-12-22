@@ -95,11 +95,12 @@ export function parseStackFrames(stack?: string): SentryStackFrame[] {
 }
 
 function sanitizeRequestUrl(rawUrl: string): string {
+  if (!rawUrl) return "";
   try {
     const u = new URL(rawUrl);
-    return `${u.origin}${u.pathname}`;
+    return /^https?:$/.test(u.protocol) ? `${u.origin}${u.pathname}` : "";
   } catch {
-    return rawUrl.slice(0, 200);
+    return "";
   }
 }
 
@@ -226,11 +227,32 @@ export function shouldSkipOpsFetch(request?: Request): boolean {
   return testing ? !testOverride : testOverride;
 }
 
+const checkoutCookie = "__Host-clearapprove_checkout";
+
+export function trackCheckout(ctx: ExecutionContext, request: Request, route: string): Record<string, string> {
+  const h = request.headers;
+  const ua = h.get("user-agent") ?? "";
+  if (request.method !== "GET" || shouldSkipOpsFetch(request) ||
+      h.get("sec-fetch-mode") !== "navigate" || h.get("sec-fetch-dest") !== "document" ||
+      h.get("sec-fetch-user") !== "?1" ||
+      !["same-origin", "same-site", "cross-site", "none"].includes(h.get("sec-fetch-site") ?? "") ||
+      !/^Mozilla\/5\.0\b/i.test(ua) || /bot|headless|preview|curl|wget|python/i.test(ua) ||
+      (request.cf?.botManagement as { verifiedBot?: boolean } | undefined)?.verifiedBot ||
+      ["purpose", "sec-purpose", "x-purpose", "x-moz", "x-request-purpose"].some(name =>
+        /prefetch|prerender|preview/i.test(h.get(name) ?? "")) ||
+      h.get("cookie")?.split(";").some(pair => pair.trim().startsWith(checkoutCookie + "="))) return {};
+
+  emitOps(ctx, request, {
+    app: OPS_APP, kind: "funnel", stage: "upgrade_click", route, context: "polar_redirect",
+  });
+  return { "Set-Cookie": checkoutCookie + "=1; Path=/; Max-Age=30; HttpOnly; Secure; SameSite=Lax" };
+}
+
 // A verified payment is a conversion even though Polar sends it server-side.
-export async function reportPaidCheckout(tier: "pro" | "enterprise") {
+export async function reportPaidCheckout(tier: "pro" | "enterprise", idempotencyKey: string) {
   const response = await fetchWithoutRedirect("https://ops.pistacks.com/v1/event", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
     signal: AbortSignal.timeout(5000),
     body: JSON.stringify({
       app: OPS_APP, kind: "funnel", stage: "checkout_paid", route: "/api/webhooks/polar",
@@ -249,7 +271,7 @@ export async function reportOps(event: OpsEventPayload, request?: Request): Prom
     };
     const ua = request?.headers.get("user-agent");
     if (ua) headers["User-Agent"] = ua;
-    const ref = request?.headers.get("referer");
+    const ref = sanitizeRequestUrl(request?.headers.get("referer") ?? "");
     if (ref) headers["Referer"] = ref;
 
     const opsTask = fetchWithoutRedirect(OPS_INGEST_URL, {
