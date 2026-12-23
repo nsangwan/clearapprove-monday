@@ -501,6 +501,18 @@ a:focus-visible,
   border-block-end: 3px solid var(--accent);
 }
 
+@media (max-width: 640px) {
+  .tabs-bar {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    gap: 0.15rem;
+  }
+  .tabs-bar [role="tab"] {
+    padding: 0.55rem 0.65rem;
+    font-size: 0.8rem;
+  }
+}
+
 /* Styles placed on inner wrapper inside role="tabpanel" so hidden="until-found" renders zero empty strip */
 .tabpanel-inner {
   padding-block-start: 0.25rem;

@@ -297,10 +297,8 @@ describe("Monday HS256 Web Crypto JWT, GraphQL Two-Way Sync & Marketplace Routes
     ).text();
     expect(pricingHtml).toContain("Up to 3 users");
     expect(pricingHtml).toContain("$0/mo");
-    expect(pricingHtml).toContain("Up to 15 users");
-    expect(pricingHtml).toContain("$19/mo");
     expect(pricingHtml).toContain("Up to 50 users");
-    expect(pricingHtml).toContain("$39/mo");
+    expect(pricingHtml).toContain("$19/mo");
     expect(pricingHtml).toContain("Unlimited users");
     expect(pricingHtml).toContain("$79/mo");
     expect(pricingHtml).toContain("native monday.com Marketplace monetization");

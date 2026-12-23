@@ -111,7 +111,7 @@ class ClearApproveClientApp {
 
     this.wireControls();
     if (root.dataset.requiresSession === "true" && !this.mondayCtx.sessionToken) {
-      this.showStatusBanner("Open ClearApprove in monday.com to load your board.", "info");
+      this.renderStandalonePreviewState();
       return;
     }
     await this.refreshBoard();
@@ -320,6 +320,73 @@ class ClearApproveClientApp {
     this.renderGovernanceAndPlanPanel();
   }
 
+  private renderStandalonePreviewState(): void {
+    const modeBadge = document.getElementById("sdk-connection-status");
+    if (modeBadge) {
+      modeBadge.className = "badge badge--matched";
+      modeBadge.textContent = "Interactive Sample Mode";
+    }
+
+    const itemContainer = document.getElementById("item-approval-container");
+    if (itemContainer) {
+      itemContainer.innerHTML = `
+        <div class="callout callout--info" style="margin-block-end:0.85rem;">
+          <strong>Standalone preview mode:</strong> Open ClearApprove inside a monday.com board to connect live items and sync decisions automatically.
+        </div>
+        <p class="card__desc" style="margin-block-end:0.85rem;">Click any sample scenario above to see the quote check, approval stages, and routing decision immediately.</p>
+        <div class="btn-row">
+          ${presets
+            .map(
+              (sample) =>
+                `<button type="button" class="btn" data-inline-preset="${escapeHtml(sample.id)}">Try sample: ${escapeHtml(sample.label)}</button>`
+            )
+            .join("")}
+        </div>
+      `;
+      for (const btn of itemContainer.querySelectorAll<HTMLButtonElement>("[data-inline-preset]")) {
+        const sample = presets.find((p) => p.id === btn.dataset.inlinePreset);
+        if (!sample) continue;
+        btn.addEventListener("click", () => {
+          const result = simulatePurchase(sample);
+          this.showResult("Sample · " + sample.label, result.title, result.detail, sample.id);
+        });
+      }
+    }
+
+    const boardTbody = document.getElementById("board-queue-tbody");
+    if (boardTbody) {
+      boardTbody.innerHTML = presets
+        .map((sample) => {
+          const result = simulatePurchase(sample);
+          const amountText = `$${sample.amount.toLocaleString("en-US")} USD`;
+          return `
+            <tr>
+              <th scope="row">${escapeHtml(sample.label)}</th>
+              <td>${escapeHtml(amountText)}</td>
+              <td>Operations • Sample</td>
+              <td><span class="badge badge--${result.title === "Blocked for review" ? "warning" : "in_review"}">${escapeHtml(result.title)}</span></td>
+              <td>${escapeHtml(sample.hint)}</td>
+              <td><button type="button" class="btn" data-queue-preset="${escapeHtml(sample.id)}">Run sample</button></td>
+            </tr>`;
+        })
+        .join("");
+      for (const btn of boardTbody.querySelectorAll<HTMLButtonElement>("[data-queue-preset]")) {
+        const sample = presets.find((p) => p.id === btn.dataset.queuePreset);
+        if (!sample) continue;
+        btn.addEventListener("click", () => {
+          const result = simulatePurchase(sample);
+          this.showResult("Sample · " + sample.label, result.title, result.detail, sample.id);
+        });
+      }
+    }
+
+    const auditBadge = document.getElementById("audit-integrity-badge");
+    if (auditBadge) {
+      auditBadge.className = "callout callout--info";
+      auditBadge.textContent = "Connect ClearApprove inside monday.com to inspect your live board's tamper-evident approval log and export CSV records.";
+    }
+  }
+
   private renderContextBar(): void {
     if (!this.snapshot) return;
     const itemSelect = document.getElementById("context-item-select") as HTMLSelectElement | null;
@@ -364,7 +431,7 @@ class ClearApproveClientApp {
 
     const wf = this.getSelectedWorkflow();
     if (!wf) {
-      container.innerHTML = `<div class="callout callout--info">No monday.com items currently have an approval workflow on this board. Submit an item from the Board Queue tab to initialize Stage 1 review and SHA-256 audit tracking.</div>`;
+      container.innerHTML = `<div class="callout callout--info">No monday.com items currently have an approval workflow on this board. Submit an item from the Board Queue tab to initialize Stage 1 review and audit tracking.</div>`;
       return;
     }
 
@@ -977,9 +1044,7 @@ class ClearApproveClientApp {
       const v = this.snapshot.auditVerification;
       badge.className = `callout callout--${v.valid ? "matched" : "danger"}`;
       badge.innerHTML = v.valid
-        ? `<strong>Cryptographic SHA-256 Chain Verified Intact:</strong> ${v.checkedEvents} immutable events linked from Genesis to head digest <code>${escapeHtml(
-            v.headHash.slice(0, 24)
-          )}…</code>. Zero historical data lockouts on any subscription tier.`
+        ? `<strong>Audit Log Verified Intact:</strong> ${v.checkedEvents} recorded events verified with zero tampering detected. Zero historical data lockouts on any subscription tier.`
         : `<strong>Tamper Alert at Event #${v.brokenAtSeq}:</strong> ${escapeHtml(
             v.brokenReason ?? "Digest mismatch"
           )}`;
@@ -1048,7 +1113,7 @@ class ClearApproveClientApp {
             <span class="meta-tile__val">${sub.activeUsers.length} / ${seatLimitText}</span>
           </div>
           <div class="meta-tile">
-            <span class="meta-tile__label">Monthly AI Token Ledger (${escapeHtml(
+            <span class="meta-tile__label">Monthly Attachment Check Allowance (${escapeHtml(
               led.monthKey
             )})</span>
             <span class="meta-tile__val">${led.totalTokens.toLocaleString(
@@ -1078,7 +1143,7 @@ class ClearApproveClientApp {
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       this.showStatusBanner(
-        `Switched workspace subscription tier to "${planId.toUpperCase()}". Notice that historical SHA-256 audit trail inspection and CSV export remain 100% unlocked even on Free Starter.`,
+        `Switched workspace subscription tier to "${planId.toUpperCase()}". Notice that historical audit trail inspection and CSV export remain 100% unlocked even on Free Starter.`,
         "info"
       );
       await this.refreshBoard();
@@ -1091,7 +1156,7 @@ class ClearApproveClientApp {
     await this.refreshBoard();
     if (this.snapshot?.auditVerification.valid) {
       this.showStatusBanner(
-        `Recomputed SHA-256 digests across all ${this.snapshot.auditVerification.checkedEvents} events from Genesis: zero tampering detected (Head ${this.snapshot.auditVerification.headHash.slice(0, 20)}…).`,
+        `Verified all ${this.snapshot.auditVerification.checkedEvents} audit events: zero tampering detected.`,
         "success"
       );
     }

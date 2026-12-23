@@ -29,7 +29,7 @@ export const PLAN_CATALOG: Record<SubscriptionPlanId, PlanDefinition> = {
   pro: {
     planId: "pro",
     name: "Pro",
-    monthlyPriceUsd: 39,
+    monthlyPriceUsd: 19,
     maxUsers: 50,
     monthlyAiTokens: 500_000,
     zeroHistoricalLockout: true,

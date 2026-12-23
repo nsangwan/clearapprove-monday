@@ -28,9 +28,8 @@ describe("Approval simulations and native plans", () => {
       expect(panel).toContain("hidden");
       expect(panel).toContain("ClearApprove Pro");
       expect(panel).toContain("unlimited monday.com boards");
-      expect(panel).toContain("Cloudflare Workers AI");
       expect(panel).toContain("0 monday AI credits");
-      expect(panel).toContain("immutable approval certificates for SOC 2");
+      expect(panel).toContain("Tamper-evident approval trail");
       expect(panel).toContain('href="/monday-pricing" data-upgrade-cta="post-approval-result"');
     }
   );

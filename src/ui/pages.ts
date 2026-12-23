@@ -74,7 +74,7 @@ function renderDocumentShell(params: {
       <a href="https://hub.pistacks.com">by PiStack</a> •
       <a href="/pricing">Pricing</a> •
       <a href="/demo-video">3-Step Demo</a> •
-      <a href="/api/v1/audit/export.csv">Download Board SHA-256 Audit CSV (Always Unlocked)</a> •
+      <a href="/api/v1/audit/export.csv">Download Audit CSV (Always Unlocked)</a> •
       <a href="/privacy">Privacy Policy</a> •
       <a href="/how-to-use">How to Use</a> •
       <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a>
@@ -104,7 +104,7 @@ export function renderWorkspacePage(
     <section class="card purchase-demo">
       <div class="card__header">
         <strong>Operations &amp; Finance</strong>
-        <span class="badge badge--in_review" id="sdk-connection-status">Connecting to monday.com…</span>
+        <span class="badge badge--matched" id="sdk-connection-status">Sample mode ready</span>
       </div>
       <h1>Route purchases and catch quote mismatches on monday.com</h1>
       <p>ClearApprove checks attached quotes against board amounts, routes requests through sequential or parallel approvers, and records every decision in a tamper-evident approval log.</p>
@@ -112,7 +112,7 @@ export function renderWorkspacePage(
       <div class="purchase-options">
         ${presets.map(sample => `
           <button type="button" data-preset="${sample.id}" aria-controls="approval-result" aria-pressed="false">
-            <strong>${sample.label}</strong><span>${sample.hint} →</span>
+            <strong>${sample.label}</strong><span>Try sample: ${sample.hint} →</span>
           </button>`).join("")}
       </div>
     </section>`
@@ -120,9 +120,9 @@ export function renderWorkspacePage(
           <h1 style="margin:0;font-size:1.2rem;">${
             mode === "item-view"
               ? "ClearApprove Item Approval Pipeline & Inline Document Verifier"
-              : "ClearApprove Board Queue, Plain-English Rule Compiler & SHA-256 Audit Ledger"
+              : "ClearApprove Board Queue, Plain-English Rule Builder & Audit Log"
           }</h1>
-          <span class="badge badge--in_review" id="sdk-connection-status">Connecting monday-sdk-js context…</span>
+          <span class="badge badge--matched" id="sdk-connection-status">Sample mode ready</span>
         </div>`;
 
   const bodyHtml = `
@@ -139,7 +139,7 @@ export function renderWorkspacePage(
           <ul>
             <li>Multi-tier Finance, Legal &amp; Executive approval chains across unlimited monday.com boards</li>
             <li>Automatic attachment and quote mismatch checks with 0 monday AI credits required</li>
-            <li>Cryptographic SHA-256 audit trail and immutable approval certificates for SOC 2 and finance audits</li>
+            <li>Tamper-evident approval trail and exportable certificates for finance reviews and audits</li>
           </ul>
           <a class="btn btn--primary" href="/monday-pricing" data-upgrade-cta="post-approval-result">View Pro pricing on monday.com</a>
           ${feedback}
@@ -154,7 +154,7 @@ export function renderWorkspacePage(
             Selected monday.com Board Item (Switches active pipeline, attachments &amp; audit trail)
           </label>
           <select id="context-item-select">
-            <option value="1001">#1001 — Q1 Cloud Security Penetration Test SOW (Loading…)</option>
+            <option value="1001">#1001 — Q1 Cloud Security Penetration Test SOW</option>
           </select>
         </div>
 
@@ -177,10 +177,9 @@ export function renderWorkspacePage(
             Workspace Plan Preview (Audit CSV export stays unlocked on all plans)
           </label>
           <select id="context-plan-select">
-            <option value="free">Free Starter ($0/mo • ≤3 seats • Audit CSV Always Unlocked)</option>
-            <option value="team">Team ($19/mo • Up to 15 seats)</option>
-            <option value="pro" selected>Pro ($39/mo • Up to 50 seats)</option>
-            <option value="enterprise">Enterprise ($79/mo • Unlimited seats)</option>
+            <option value="free">Free Starter ($0/mo • Up to 3 seats • Audit CSV Always Unlocked)</option>
+            <option value="pro" selected>Pro ($19/mo • Up to 50 seats • Priority support)</option>
+            <option value="enterprise">Enterprise ($79/mo • Unlimited seats • 2-hour SLA)</option>
           </select>
         </div>
       </section></details>
@@ -189,15 +188,15 @@ export function renderWorkspacePage(
         <button type="button" role="tab" id="tab-item-view" aria-selected="${
           defaultTab === "item" ? "true" : "false"
         }" tabindex="${defaultTab === "item" ? "0" : "-1"}">
-          1. Item Pipeline &amp; Inline File Verifier
+          1. Item &amp; File Check
         </button>
         <button type="button" role="tab" id="tab-board-view" aria-selected="${
           defaultTab === "board" ? "true" : "false"
         }" tabindex="${defaultTab === "board" ? "0" : "-1"}">
-          2. Board Queue &amp; Plain-English Rule Compiler
+          2. Board Queue &amp; Rules
         </button>
         <button type="button" role="tab" id="tab-audit-view" aria-selected="false" tabindex="-1">
-          3. SHA-256 Audit Ledger, Monday Two-Way Sync &amp; SLA Alarms
+          3. Audit Log &amp; Sync
         </button>
       </div>
 
@@ -207,7 +206,7 @@ export function renderWorkspacePage(
       }>
         <div class="tabpanel-inner">
           <div class="card" id="item-approval-container">
-            <p class="card__desc">Loading active monday.com item approval stages, attachment cross-check status, and decision controls…</p>
+            <p class="card__desc">Select any sample above to preview quote checks and approval routing instantly, or open ClearApprove inside monday.com to connect your live board.</p>
           </div>
         </div>
       </div>
@@ -224,7 +223,7 @@ export function renderWorkspacePage(
                 <p class="card__desc">Compare item amounts against approved board budgets, inspect current sequential or parallel stage bottlenecks, and jump directly into side-by-side file review.</p>
               </div>
               <a class="btn" href="/api/v1/audit/export.csv">
-                Download Full Board SHA-256 Audit CSV (Never Locked Out)
+                Download Full Board Audit CSV (Never Locked Out)
               </a>
             </div>
             <div tabindex="0" role="region" aria-labelledby="board-queue-caption" class="table-wrapper">
@@ -241,7 +240,7 @@ export function renderWorkspacePage(
                   </tr>
                 </thead>
                 <tbody id="board-queue-tbody">
-                  <tr><th scope="row">Loading board items…</th><td colspan="5">Loading board workflows…</td></tr>
+                  <tr><th scope="row">Open inside monday.com</th><td colspan="5">Use the one-click samples above to test routing, or open ClearApprove inside a monday.com board to view live items.</td></tr>
                 </tbody>
               </table>
             </div>
@@ -262,7 +261,7 @@ export function renderWorkspacePage(
                 Plain-English Approval Routing Policy (Supports numeric thresholds, OR/AND logic, Vendor Tier, Department, sequential "then" chains, parallel stages &amp; auto-approve)
               </label>
               <textarea id="rule-prompt-input" rows="3">${escapeHtml(defaultPrompt)}</textarea>
-              <span class="field-hint" id="rule-compiler-meta">Ready to compile typed JSON Rule AST and dry-run against 5 board items.</span>
+              <span class="field-hint" id="rule-compiler-meta">Ready to preview your routing policy across 5 sample items.</span>
             </div>
 
             <div class="btn-row" style="margin-block-end:1rem;">
@@ -270,7 +269,7 @@ export function renderWorkspacePage(
                 Preview Policy Across 5 Board Items
               </button>
               <button type="button" class="btn btn--success" id="btn-compile-activate">
-                Activate Compiled Policy on Board &amp; Seal Activation in SHA-256 Audit Trail
+                Activate Policy on Board &amp; Record in Audit Log
               </button>
             </div>
 
@@ -309,33 +308,33 @@ export function renderWorkspacePage(
           <section class="card">
             <div class="card__header">
               <div>
-                <h2 class="card__title">Immutable SHA-256 Tamper-Evident Decision Audit Trail (Zero Historical Lockout)</h2>
-                <p class="card__desc">Every submission, stage vote, attachment cross-check, policy change, and SLA escalation is chained cryptographically in your isolated workspace ledger and exportable on every plan.</p>
+                <h2 class="card__title">Tamper-Evident Decision Audit Log (Zero Historical Lockout)</h2>
+                <p class="card__desc">Every submission, stage vote, quote check, policy change, and overdue reminder is recorded in your isolated workspace log and exportable on every plan.</p>
               </div>
               <div class="btn-row">
                 <button type="button" class="btn" id="btn-verify-audit-chain">
                   Verify Complete Audit Trail
                 </button>
                 <a class="btn btn--primary" href="/api/v1/audit/export.csv">
-                  Export Verified SHA-256 Audit CSV (Always Unlocked)
+                  Export Audit CSV (Always Unlocked)
                 </a>
               </div>
             </div>
 
             <div id="audit-integrity-badge" class="callout callout--matched">
-              Verifying cryptographic SHA-256 audit hash chain…
+              Open ClearApprove inside monday.com to verify your live board&apos;s audit log.
             </div>
 
             <div tabindex="0" role="region" aria-labelledby="audit-table-caption" class="table-wrapper">
-              <table class="data-table" style="--label-2:'Event & Decision';--label-3:'Actor';--label-4:'Rationale';--label-5:'SHA-256 Seal';--label-6:'Timestamp';">
-                <caption id="audit-table-caption">Tamper-evident SHA-256 chained approval audit log</caption>
+              <table class="data-table" style="--label-2:'Event & Decision';--label-3:'Actor';--label-4:'Rationale';--label-5:'Integrity Seal';--label-6:'Timestamp';">
+                <caption id="audit-table-caption">Tamper-evident approval audit log</caption>
                 <thead>
                   <tr>
                     <th scope="col">Seq &amp; Item</th>
                     <th scope="col">Event &amp; Decision</th>
                     <th scope="col">Actor</th>
                     <th scope="col">Rationale / Outcome</th>
-                    <th scope="col">SHA-256 Event Hash</th>
+                    <th scope="col">Integrity Seal</th>
                     <th scope="col">Recorded At</th>
                   </tr>
                 </thead>
@@ -398,7 +397,7 @@ export function renderWorkspacePage(
       <dialog id="attachment-preview-drawer" class="preview-drawer" closedby="any" aria-labelledby="drawer-title">
         <header class="drawer-header">
           <div>
-            <h1 id="drawer-title">Side-by-Side Document Preview &amp; rule-based Column Verifier</h1>
+            <h1 id="drawer-title">Side-by-Side Document Preview &amp; Quote Check</h1>
             <span class="field-hint">Inspect SOWs, vendor invoices, and creative artwork inline without blind file downloads — press Escape or click Close when finished.</span>
           </div>
           <button type="button" class="btn" id="close-drawer-btn" autofocus>
@@ -418,13 +417,13 @@ export function renderWorkspacePage(
             </div>
           </section>
 
-          <section class="drawer-pane" aria-label="rule-based column cross-check scorecard and Document Co-Pilot">
-            <h2 style="margin-block-start:0;font-size:0.98rem;">1. rule-based Attachment-vs-Board Cross-Check</h2>
+          <section class="drawer-pane" aria-label="Quote check scorecard and document Q&amp;A">
+            <h2 style="margin-block-start:0;font-size:0.98rem;">1. Attachment-vs-Board Quote Check</h2>
             <div id="drawer-crosscheck-results"></div>
 
             <hr style="border:0;border-block-start:1px solid var(--border);margin-block:1rem;" />
 
-            <h2 style="font-size:0.98rem;margin-block-end:0.35rem;">2. In-Drawer Document Co-Pilot Q&amp;A (Metered Token Ledger)</h2>
+            <h2 style="font-size:0.98rem;margin-block-end:0.35rem;">2. In-Drawer Document Q&amp;A</h2>
             <div class="field-group" style="margin-block-end:0.6rem;">
               <label class="field-label" for="drawer-copilot-input">
                 Ask a Question Grounded in This Attached Document (Checks renewal clauses, line-item math &amp; schedule gaps)
@@ -441,7 +440,7 @@ export function renderWorkspacePage(
             <h2 style="font-size:0.98rem;margin-block-end:0.35rem;">3. Decide Right Beside the Document (Two-Way Monday Sync)</h2>
             <div class="field-group" style="margin-block-end:0.65rem;">
               <label class="field-label" for="drawer-rationale-input">
-                Decision Rationale Note (Posted to monday.com Item Updates &amp; sealed into SHA-256 audit trail)
+                Decision Rationale Note (Posted to monday.com Item Updates &amp; recorded in audit log)
               </label>
               <textarea id="drawer-rationale-input" rows="2" placeholder="Example: Returning for revision — attached SOW totals $18,400 USD (+22.7% over $15,000 board Budget) and includes auto-renewal..."></textarea>
             </div>
@@ -468,7 +467,7 @@ export function renderWorkspacePage(
   return renderDocumentShell({
     title: titles[mode],
     description:
-      "Multi-stage sequential and parallel approvals for monday.com with inline document preview, rule-based AI attachment-vs-column cross-checks, two-way status sync, and zero-lockout SHA-256 audit exports.",
+      "Multi-stage sequential and parallel approvals for monday.com with inline document preview, automatic quote-vs-column checks, two-way status sync, and zero-lockout audit exports.",
     activeRoute: mode,
     bodyHtml,
     includeClientBundle: true,
@@ -481,7 +480,7 @@ export function renderHowToUsePage(): string {
       <span class="badge badge--approved">monday.com Marketplace Documentation • 3-Minute Setup</span>
       <h1>How to Use ClearApprove for monday.com</h1>
       <p>
-        ClearApprove adds multi-stage sequential and parallel approvals, side-by-side SOW/invoice/proof previews, rule-based budget cross-checks, automatic two-way monday.com column &amp; update syncing, and permanent SHA-256 audit exports to any monday.com board.
+        ClearApprove adds multi-stage sequential and parallel approvals, side-by-side SOW/invoice/proof previews, automatic budget cross-checks, two-way monday.com column &amp; update syncing, and permanent audit exports to any monday.com board.
       </p>
 
       <h2>Step 1 — Add ClearApprove Item View &amp; Board View to Your monday.com Board</h2>
@@ -494,8 +493,8 @@ export function renderHowToUsePage(): string {
       <h2>Step 2 — Inspect Attached Files Side-by-Side (Zero Blind Downloads)</h2>
       <ul>
         <li>Open any item in ClearApprove and click <strong>Inspect File Side-by-Side &amp; Run Budget Cross-Check (Zero Download)</strong>.</li>
-        <li>The inline preview drawer displays attached SOWs, PDFs, invoices, and creative SVG/PNG proofs on the left while rule-basedally comparing the extracted penny total, currency, line-item sum, counterparty, and delivery date against your monday.com board's <code>Budget</code>, <code>Amount</code>, and <code>Due Date</code> columns on the right.</li>
-        <li>Use the <strong>In-Drawer Document Co-Pilot</strong> to check renewal clauses or payment terms without leaving monday.com.</li>
+        <li>The inline preview drawer displays attached SOWs, PDFs, invoices, and creative SVG/PNG proofs on the left while automatically comparing the extracted total, currency, line-item sum, counterparty, and delivery date against your monday.com board's <code>Budget</code>, <code>Amount</code>, and <code>Due Date</code> columns on the right.</li>
+        <li>Use the <strong>In-Drawer Document Q&amp;A</strong> to check renewal clauses or payment terms without leaving monday.com.</li>
       </ul>
 
       <h2>Step 3 — Compile Plain-English Routing Policies with a 5-Item Proof Table</h2>
@@ -503,7 +502,7 @@ export function renderHowToUsePage(): string {
         <li>Open the <strong>Board Queue &amp; Plain-English Rule Compiler</strong> view.</li>
         <li>Type your routing policy in plain English, for example: <em>"If Amount &gt; 10000 or Vendor Tier is New, require Finance Lead then VP Legal; if under 1000 and Department is Engineering, auto-approve"</em>.</li>
         <li>Click <strong>Preview Policy Across 5 Board Items</strong> to review the exact Before → After Routing Proof Table and verify that zero unsafe code exists.</li>
-        <li>Click <strong>Activate Compiled Policy on Board &amp; Seal Activation in SHA-256 Audit Trail</strong> to route new monday.com items automatically.</li>
+        <li>Click <strong>Activate Policy on Board &amp; Record in Audit Log</strong> to route new monday.com items automatically.</li>
       </ol>
 
       <h2>Step 4 — Two-Way Sync to monday.com Item Updates &amp; Status Columns</h2>
@@ -518,7 +517,7 @@ export function renderHowToUsePage(): string {
 
       <h2>Reviewer Verification Checklist &amp; Engineering Support</h2>
       <ul>
-        <li><strong>What Each Feature Is, What Happens on Use &amp; Why It Matters:</strong> The <em>Item View</em> renders attached files side-by-side and runs integer-cent column cross-checks so approvers catch SOW overages without blind downloads; the <em>Board View Rule Compiler</em> uses included Cloudflare Workers AI (0 monday AI credits) to compile zero-<code>eval()</code> JSON ASTs and display a 5-item Before &rarr; After routing proof table so bad rules never touch production items; the <em>SHA-256 Audit Ledger</em> seals every vote cryptographically in an isolated per-board SQLite Durable Object.</li>
+        <li><strong>What Each Feature Is, What Happens on Use &amp; Why It Matters:</strong> The <em>Item View</em> renders attached files side-by-side and runs exact column cross-checks so approvers catch quote overages without blind downloads; the <em>Board View Rule Builder</em> previews a 5-item Before &rarr; After routing table so bad rules never touch production items; the <em>Audit Log</em> records every vote inside an isolated per-board workspace store.</li>
         <li><strong>Zero-Login Animated Walkthrough:</strong> Visit <a href="/demo-video"><code>/demo-video</code></a> for an instant self-playing 3-step product walkthrough.</li>
         <li><strong>Direct Reviewer &amp; Customer Support Contact:</strong> <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a> (PiStack Engineering Support).</li>
       </ul>
@@ -595,22 +594,21 @@ export function renderTermsPage(): string {
         These Terms of Service govern your organization's use of ClearApprove for monday.com, offered through the monday.com App Marketplace.
       </p>
 
-      <h2>1. Native monday.com Monetization Tiers</h2>
+      <h2>1. Workspace Plans</h2>
       <ul>
-        <li><strong>Free Starter ($0/month):</strong> Up to 3 active decision/submission users, 25,000 monthly AI tokens, unlimited sequential &amp; parallel stages, and permanent SHA-256 audit export.</li>
-        <li><strong>Team ($19/month):</strong> Up to 15 active users, 150,000 monthly AI tokens, custom SLA overdue reminder alarms.</li>
-        <li><strong>Pro ($39/month):</strong> Up to 50 active users, 500,000 monthly AI tokens, priority 8-business-hour support.</li>
-        <li><strong>Enterprise ($79/month):</strong> Unlimited users across all boards, 2,000,000 monthly AI tokens, 2-business-hour SLA.</li>
+        <li><strong>Free Starter ($0/month):</strong> Up to 3 active decision/submission users, unlimited sequential &amp; parallel stages, and permanent audit export.</li>
+        <li><strong>Pro ($19/month):</strong> Up to 50 active users, multi-department routing rules, document Q&amp;A, and priority 8-business-hour support.</li>
+        <li><strong>Enterprise ($79/month):</strong> Unlimited users across all boards, full audit export &amp; verification API, and 2-business-hour SLA.</li>
       </ul>
 
       <h2>2. Contractual Zero Historical Audit Lockout Guarantee</h2>
       <p>
-        Unlike legacy approval add-ons, ClearApprove contractually guarantees that downgrading your subscription plan or exceeding seat limits on Free Starter will <strong>never lock out read access or CSV export</strong> of your historical approval decisions and SHA-256 audit chain. Seat limits apply strictly to creating new workflows or casting new votes above your active tier allowance.
+        Unlike legacy approval add-ons, ClearApprove contractually guarantees that downgrading your subscription plan or exceeding seat limits on Free Starter will <strong>never lock out read access or CSV export</strong> of your historical approval decisions and audit history. Seat limits apply strictly to creating new workflows or casting new votes above your active tier allowance.
       </p>
 
-      <h2>3. rule-based Verification Responsibility</h2>
+      <h2>3. Approval Verification Responsibility</h2>
       <p>
-        ClearApprove executes approval routing strictly through rule-based, schema-validated JSON Rule ASTs (zero dynamic code execution) and integer-cent financial comparisons. Final disbursement authority remains with your designated human approvers (or your explicitly activated auto-approve rules).
+        ClearApprove executes approval routing strictly through schema-validated policy rules and exact financial comparisons. Final disbursement authority remains with your designated human approvers (or your explicitly activated auto-approve rules).
       </p>
     </article>
   `;
@@ -636,15 +634,15 @@ export function renderSupportPage(): string {
       <ul>
         <li><strong>Support Email:</strong> <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a> (include your monday.com Account ID and Board ID).</li>
         <li><strong>Enterprise Plan ($79/mo):</strong> ≤ 2 business hours initial engineering response.</li>
-        <li><strong>Pro Plan ($39/mo):</strong> ≤ 8 business hours initial response.</li>
-        <li><strong>Team ($19/mo) &amp; Free Starter:</strong> ≤ 1 business day response.</li>
+        <li><strong>Pro Plan ($19/mo):</strong> ≤ 8 business hours initial response.</li>
+        <li><strong>Free Starter ($0/mo):</strong> ≤ 1 business day response.</li>
       </ul>
 
       <h2>2. Common Troubleshooting Checks</h2>
       <ul>
         <li><strong>Status column not flipping on final decision:</strong> Confirm the ClearApprove app has been granted <code>boards:write</code> and <code>updates:write</code> scopes and that the target column ID matches your board's Status column (default <code>status</code>).</li>
-        <li><strong>Session token expired banner:</strong> Reload the monday.com browser tab so <code>monday-sdk-js</code> issues a fresh HS256 session JWT.</li>
-        <li><strong>Monthly AI token quota reached:</strong> rule-based Rule AST evaluation and rule-based penny/date attachment cross-checks continue operating at 100% accuracy with zero token usage even if your monthly Co-Pilot AI quota is exhausted.</li>
+        <li><strong>Session token expired banner:</strong> Reload the monday.com browser tab so your session refreshes automatically.</li>
+        <li><strong>Monthly attachment check limit reached:</strong> Automated approval routing and quote-vs-column amount checks continue operating normally even if your monthly document Q&amp;A allowance is exhausted.</li>
       </ul>
     </article>
   `;
@@ -661,7 +659,7 @@ export function renderPricingPage(): string {
   return renderDocumentShell({
     title: "Native monday.com Pricing — ClearApprove for monday.com",
     description:
-      "ClearApprove native monday.com Marketplace seat-tier pricing ($0 Free, $19 Team, $39 Pro, $79 Enterprise) with zero external checkout links and zero historical audit lockout.",
+      "ClearApprove pricing ($0 Free, $19 Pro, $79 Enterprise) with zero historical audit lockout.",
     activeRoute: "pricing",
     includeClientBundle: true,
     bodyHtml: renderPricingBodyHtml(),
@@ -672,7 +670,7 @@ export function renderDemoVideoPage(): string {
   return renderDocumentShell({
     title: "3-Step Animated Product Walkthrough — ClearApprove for monday.com",
     description:
-      "Zero-login self-playing 3-step visual walkthrough of ClearApprove's plain-English rule compiler, rule-based 5-item routing proof table, inline SOW verifier, and SHA-256 monday.com sync.",
+      "Zero-login self-playing 3-step visual walkthrough of ClearApprove's plain-English rule builder, 5-item routing preview table, inline SOW verifier, and monday.com sync.",
     activeRoute: "demo-video",
     includeClientBundle: true,
     bodyHtml: renderDemoVideoBodyHtml(),

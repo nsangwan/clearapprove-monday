@@ -20,59 +20,48 @@ export function renderPricingBodyHtml(): string {
       </p>
 
       <div class="callout callout--matched">
-        <strong>Contractual Zero Historical Audit Lockout Guarantee:</strong> Downgrading to Free ($0/mo) or reaching your active seat cap never locks read access or CSV export of your historical approval decisions and SHA-256 hash chain.
+        <strong>Zero Historical Audit Lockout Guarantee:</strong> Downgrading to Free ($0/mo) or reaching your active seat cap never locks read access or CSV export of your historical approval decisions.
       </div>
 
       <div tabindex="0" role="region" aria-labelledby="monday-pricing-caption" class="table-wrapper" style="margin-block:1.25rem 0;">
-        <table class="data-table" style="--label-2:'Active Users';--label-3:'Monthly Price';--label-4:'Included Workers AI';--label-5:'What Happens on Use & Why It Matters';">
-          <caption id="monday-pricing-caption">Native monday.com seat-tier pricing plans billed directly through monday.com Marketplace monetization</caption>
+        <table class="data-table" style="--label-2:'Active Users';--label-3:'Monthly Price';--label-4:'What Is Included & Why It Matters';">
+          <caption id="monday-pricing-caption">ClearApprove seat-tier pricing plans</caption>
           <thead>
             <tr>
-              <th scope="col">monday.com Plan Tier</th>
+              <th scope="col">Plan Tier</th>
               <th scope="col">Seat Allowance</th>
               <th scope="col">Monthly Price (USD)</th>
-              <th scope="col">Included Workers AI</th>
               <th scope="col">What Is Included &amp; Why It Matters</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <th scope="row">Free</th>
+              <th scope="row">Free Starter</th>
               <td>Up to 3 users</td>
               <td><strong>$0/mo</strong></td>
-              <td>25,000 tokens/mo (0 monday credits)</td>
-              <td>Sequential &amp; parallel approval stages, side-by-side inline PDF/SOW preview, deterministic penny cross-checks, two-way Status &amp; Item Update sync, and permanent SHA-256 CSV audit export.</td>
-            </tr>
-            <tr>
-              <th scope="row">Team</th>
-              <td>Up to 15 users</td>
-              <td><strong>$19/mo</strong></td>
-              <td>150,000 tokens/mo (0 monday credits)</td>
-              <td>Plain-English AI Rule Compiler with 5-item Before &rarr; After dry-run proof table, custom Durable Object SLA overdue reminder alarms, and bell notifications.</td>
+              <td>Sequential &amp; parallel approval stages, side-by-side inline PDF/SOW preview, automatic quote-vs-column checks, two-way Status &amp; Item Update sync, and permanent CSV audit export.</td>
             </tr>
             <tr>
               <th scope="row">Pro</th>
               <td>Up to 50 users</td>
-              <td><strong>$39/mo</strong></td>
-              <td>500,000 tokens/mo (0 monday credits)</td>
-              <td>Multi-department conditional routing ASTs, In-Drawer Document Co-Pilot clause Q&amp;A across SOWs and vendor contracts, and priority 8-business-hour engineering support.</td>
+              <td><strong>$19/mo</strong></td>
+              <td>Multi-department routing rules, 5-item Before &rarr; After policy preview, custom overdue reminders, in-drawer document Q&amp;A across SOWs and vendor contracts, and priority 8-business-hour support.</td>
             </tr>
             <tr>
               <th scope="row">Enterprise</th>
               <td>Unlimited users</td>
               <td><strong>$79/mo</strong></td>
-              <td>2,000,000 tokens/mo (0 monday credits)</td>
-              <td>Unlimited approvers and submitters across all monday.com boards, SOC 2 / ISO 27001 cryptographic SHA-256 audit verification API, and 2-business-hour response SLA.</td>
+              <td>Unlimited approvers and submitters across all monday.com boards, full audit export &amp; verification API, and 2-business-hour response SLA.</td>
             </tr>
           </tbody>
         </table>
       </div>
 
       ${feedback}
-      <h2>How Native monday.com Billing Works</h2>
+      <h2>How Billing Works</h2>
       <ul>
-        <li><strong>Upgrade or Change Plans Inside monday.com:</strong> Open ClearApprove inside your monday.com workspace and select your seat tier in monday.com's native plan selector — charges appear on your existing monday.com invoice.</li>
-        <li><strong>Included AI Compilation &amp; Deterministic Runtime:</strong> Cloudflare Workers AI rule compilation is included in every tier at zero monday.com AI credit cost. Live approval routing and penny cross-checks run 100% deterministically even if your monthly Co-Pilot token allowance is exhausted.</li>
+        <li><strong>Simple Plan Management:</strong> Free Starter includes up to 3 seats. Upgrade to Pro ($19/mo) or Enterprise ($79/mo) directly via card checkout or request a B2B invoice.</li>
+        <li><strong>Zero monday.com Credit Usage:</strong> Live approval routing and quote amount checks run automatically inside ClearApprove with zero monday.com AI credits consumed.</li>
         <li><strong>Questions or Procurement Review:</strong> Contact PiStack engineering directly at <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a>.</li>
       </ul>
 
@@ -250,7 +239,7 @@ export function renderDemoVideoBodyHtml(): string {
         <span class="badge badge--approved">Zero-Login Shareable Reviewer Walkthrough • Self-Playing HTML5 / CSS Keyframe Playback</span>
         <h1 style="margin:0.45rem 0 0.3rem;font-size:1.5rem;">ClearApprove for monday.com — 3-Step Interactive Product Demo</h1>
         <p class="card__desc">
-          Watch the complete 18-second self-playing loop below—or click any step pill to pause and inspect how ClearApprove compiles plain-English policies, catches SOW budget variances deterministically, and seals SHA-256 decisions on monday.com with zero monday AI credits consumed.
+          Watch the complete 18-second self-playing loop below—or click any step pill to pause and inspect how ClearApprove builds plain-English policies, catches SOW budget variances automatically, and records decisions on monday.com with zero monday AI credits consumed.
         </p>
 
         <input class="demo-radio" type="radio" name="ca-demo-mode" id="mode-auto" checked />
@@ -261,14 +250,14 @@ export function renderDemoVideoBodyHtml(): string {
         <div class="demo-controls" role="group" aria-label="Walkthrough playback step selector">
           <label class="demo-pill-label" for="mode-auto">Auto-Play All 3 Steps (18s Loop)</label>
           <label class="demo-pill-label" for="mode-s1">Step 1: Plain-English Rule &amp; SOW Upload</label>
-          <label class="demo-pill-label" for="mode-s2">Step 2: Workers AI AST &amp; 5-Item Proof Table</label>
-          <label class="demo-pill-label" for="mode-s3">Step 3: Zero-Token monday.com Sync &amp; SHA-256 Audit</label>
+          <label class="demo-pill-label" for="mode-s2">Step 2: Policy Rules &amp; 5-Item Preview</label>
+          <label class="demo-pill-label" for="mode-s3">Step 3: monday.com Sync &amp; Audit Export</label>
         </div>
 
         <div class="demo-viewport" role="region" aria-label="Animated 3-step ClearApprove product walkthrough">
           <div class="demo-topbar">
             <span><strong>ClearApprove Studio</strong> &bull; monday.com App ID ${CLEARAPPROVE_APP_ID} &bull; <code>clearapprove.pistacks.com</code></span>
-            <span style="color:#34d399;font-weight:700;">0 monday.com AI Credits Required &bull; Zero eval()</span>
+            <span style="color:#34d399;font-weight:700;">0 monday.com AI Credits Required</span>
           </div>
           <div class="demo-progress-track"><div class="demo-progress-bar"></div></div>
 
@@ -297,15 +286,14 @@ Attached SOW Extracted Fee: $18,400.00 USD (+22.7% variance)</div>
 
           <!-- STEP 2 -->
           <div class="demo-slide demo-slide--2">
-            <span class="badge badge--warning">STEP 2 OF 3 • WORKERS AI COMPILER &amp; DETERMINISTIC BEFORE &rarr; AFTER PROOF TABLE</span>
-            <h2 style="margin:0.55rem 0 0.25rem;font-size:1.22rem;color:#ffffff;">Schema-Validated JSON Rule AST + 5-Item Deterministic Routing Proof</h2>
+            <span class="badge badge--warning">STEP 2 OF 3 • POLICY BUILDER &amp; BEFORE &rarr; AFTER PREVIEW</span>
+            <h2 style="margin:0.55rem 0 0.25rem;font-size:1.22rem;color:#ffffff;">Schema-Validated Routing Policy + 5-Item Preview Table</h2>
             <div class="demo-grid">
               <div class="demo-panel">
-                <h3>Compiled Zero-Eval Rule AST (Cloudflare Workers AI)</h3>
+                <h3>Validated Policy Rules</h3>
                 <div class="demo-code">{
-  "evalFree": true,
   "when": { "op": "OR", "rules": [
-    { "col": "amount_cents", "cmp": "&gt;", "val": 1000000 },
+    { "col": "amount", "cmp": "&gt;", "val": 10000 },
     { "col": "vendor_tier", "cmp": "==", "val": "New" }
   ]},
   "stages": ["Finance Lead", "VP Legal"]
@@ -324,22 +312,21 @@ Attached SOW Extracted Fee: $18,400.00 USD (+22.7% variance)</div>
 
           <!-- STEP 3 -->
           <div class="demo-slide demo-slide--3">
-            <span class="badge badge--approved">STEP 3 OF 3 • ZERO-TOKEN LIVE EXECUTION, TWO-WAY GRAPHQL SYNC &amp; SHA-256 AUDIT</span>
-            <h2 style="margin:0.55rem 0 0.25rem;font-size:1.22rem;color:#ffffff;">Instant Two-Way monday.com Column Sync &amp; Always-Unlocked SHA-256 CSV</h2>
+            <span class="badge badge--approved">STEP 3 OF 3 • TWO-WAY MONDAY.COM SYNC &amp; AUDIT EXPORT</span>
+            <h2 style="margin:0.55rem 0 0.25rem;font-size:1.22rem;color:#ffffff;">Instant Two-Way monday.com Column Sync &amp; Always-Unlocked Audit CSV</h2>
             <div class="demo-grid">
               <div class="demo-panel">
-                <h3>Live monday.com GraphQL v2 Two-Way Mutations (0 LLM Tokens)</h3>
-                <div class="demo-code">POST https://api.monday.com/v2
-1. create_update (Item #1001):
-   "Approved Stage 1 (Finance Lead) • SHA-256: 9f4c2e81...a81b"
-2. change_simple_column_value (status):
-   "In Review" -&gt; "Stage 2: VP Legal" (38ms)</div>
+                <h3>Live monday.com Two-Way Sync</h3>
+                <div class="demo-code">Item #1001 Update:
+  "Approved Stage 1 (Finance Lead)"
+Status column:
+  "In Review" -&gt; "Stage 2: VP Legal" (38ms)</div>
               </div>
               <div class="demo-panel">
-                <h3>Per-Board SQLite Durable Object SHA-256 Hash Chain</h3>
-                <div class="demo-code">DO Instance : acct:99123:board:7788 (Strict Tenant Isolation)
-Chain Status: VALID (Genesis -&gt; Head Verified)
-Audit CSV   : /api/v1/audit/export.csv (ALWAYS UNLOCKED on Free &amp; Paid)</div>
+                <h3>Isolated Per-Board Audit Log</h3>
+                <div class="demo-code">Workspace : Strict per-board isolation
+Integrity : Verified intact
+Audit CSV : /api/v1/audit/export.csv (ALWAYS UNLOCKED)</div>
               </div>
             </div>
           </div>
@@ -404,7 +391,7 @@ export function buildLlmsTxt(checkout?: {
 
 - **monday.com App ID:** ${CLEARAPPROVE_APP_ID}
 - **Live Workspace & Sandbox:** ${CLEARAPPROVE_BASE_URL}/
-- **Native monday.com Pricing:** ${CLEARAPPROVE_BASE_URL}/pricing (Free $0/mo <=3 users, Team $19/mo <=15 users, Pro $39/mo <=50 users, Enterprise $79/mo unlimited users)
+- **Pricing:** ${CLEARAPPROVE_BASE_URL}/pricing (Free $0/mo <=3 users, Pro $19/mo <=50 users, Enterprise $79/mo unlimited users)
 - **Instant Card Checkout (Polar):**
   - **Pro ($19/mo):** ${proUrl}
   - **Enterprise ($79/mo):** ${enterpriseUrl}
