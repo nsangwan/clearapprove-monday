@@ -1,3 +1,5 @@
+import { readBody } from "./readBody";
+import { ApprovalWorkflowError } from "./shared/rpc";
 import { capture, type Run } from "./evals";
 import { compileRuleDeterministically } from "./ai/compile-rule";
 import { OPS_APP, emitOps } from "./opsTelemetry";
@@ -65,7 +67,7 @@ export const MCP_TOOLS_CATALOG = [
           minLength: MIN_PROMPT_LENGTH,
           maxLength: MAX_PROMPT_LENGTH,
           description:
-            "Plain-English approval policy referencing board fields (amount, budget, department, vendor_tier, currency, category, priority). Example: 'If Amount > 10000 or Vendor Tier is New, require Finance Lead then VP Legal; if under 1000 and Department is Engineering, auto-approve'",
+            "Currency symbols $/£/€ restrict matches to USD/GBP/EUR. Put narrower tiers first. Plain-English approval policy referencing board fields (amount, budget, department, vendor_tier, currency, category, priority). Example: 'If Amount > 10000 or Vendor Tier is New, require Finance Lead then VP Legal; if under 1000 and Department is Engineering, auto-approve'",
         },
         sampleItems: {
           type: "array",
@@ -384,18 +386,6 @@ function getDefaultSampleItems(): SampleBoardItem[] {
   return workflowsToSampleBoardItems(buildSeedWorkflows("mcp-public", "demo-board"));
 }
 
-async function readBoundedText(request: Request, maxBytes: number): Promise<string | null> {
-  const declared = Number(request.headers.get("Content-Length"));
-  if (Number.isFinite(declared) && declared > maxBytes) {
-    return null;
-  }
-  const text = await request.text();
-  if (new TextEncoder().encode(text).byteLength > maxBytes) {
-    return null;
-  }
-  return text;
-}
-
 export async function handleMcpPostJsonRpc(
   request: Request,
   ctx?: ExecutionContext,
@@ -404,8 +394,8 @@ export async function handleMcpPostJsonRpc(
   const upgrade = mcpUpgrade(env);
   const errorMeta = { isError: true, upgrade, _meta: { upgrade, limits } };
 
-  const rawText = await readBoundedText(request, MAX_MCP_BODY_BYTES);
-  if (rawText === null) {
+  const bytes = await readBody(request, MAX_MCP_BODY_BYTES);
+  if (bytes === null) {
     return mcpJsonResponse(
       {
         jsonrpc: "2.0",
@@ -423,9 +413,21 @@ export async function handleMcpPostJsonRpc(
     );
   }
 
+  if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
+    return mcpJsonResponse({
+      jsonrpc: "2.0", id: null,
+      error: {
+        code: -32600, message: "Expected application/json.",
+        data: { ...errorMeta, repairHint: {
+          rule: "MCP_CONTENT_TYPE", recommendedAction: "Send a JSON-RPC object with Content-Type application/json.",
+        } },
+      },
+    }, 400);
+  }
+
   let body: Record<string, unknown>;
   try {
-    const parsed: unknown = JSON.parse(rawText);
+    const parsed: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes));
     if (!isPlainObject(parsed)) {
       throw new Error("Expected JSON-RPC object.");
     }
@@ -555,6 +557,28 @@ export async function handleMcpPostJsonRpc(
           data: { ...errorMeta, repairHint: {
             rule: "MCP_UNKNOWN_ARGUMENT",
             recommendedAction: `Use only these arguments: ${Object.keys(tool.inputSchema.properties).join(", ")}.`,
+          } },
+        },
+      });
+    }
+
+    function compilePrompt(prompt: string) {
+      let message: string;
+      try {
+        const result = validateRuleAST(compileRuleDeterministically(prompt));
+        if (result.valid) return result;
+        message = result.errors.join("; ");
+      } catch (error) {
+        if (!(error instanceof ApprovalWorkflowError)) throw error;
+        message = error.message;
+      }
+      return mcpJsonResponse({
+        jsonrpc: "2.0", id: rpcId,
+        error: {
+          code: -32602, message,
+          data: { ...errorMeta, repairHint: {
+            rule: "MCP_INVALID_POLICY",
+            recommendedAction: message + " Separate rules with semicolons. Example: " + SAMPLE_POLICY_PROMPT,
           } },
         },
       });
@@ -710,24 +734,8 @@ export async function handleMcpPostJsonRpc(
         sampleItems = getDefaultSampleItems();
       }
 
-      const ast = compileRuleDeterministically(prompt);
-      const validation = validateRuleAST(ast);
-      if (!validation.valid) {
-        return mcpJsonResponse(
-          {
-            jsonrpc: "2.0",
-            id: rpcId,
-            error: {
-              code: -32603,
-              message: `Internal compiler invariant failed: ${validation.errors.join("; ")}`,
-              data: { ...errorMeta, repairHint: {
-                rule: "MCP_COMPILE_FAILED", recommendedAction: "Simplify the policy and retry compile_approval_rule.",
-              } },
-            },
-          },
-          500
-        );
-      }
+      const validation = compilePrompt(prompt);
+      if (validation instanceof Response) return validation;
 
       const proofTable = dryRunRuleAST(validation.ast, sampleItems);
       const changedCount = proofTable.filter((row) => row.changed).length;
@@ -880,24 +888,8 @@ export async function handleMcpPostJsonRpc(
             },
           });
         }
-        const compiled = compileRuleDeterministically(prompt);
-        const validation = validateRuleAST(compiled);
-        if (!validation.valid) {
-          return mcpJsonResponse(
-            {
-              jsonrpc: "2.0",
-              id: rpcId,
-              error: {
-                code: -32603,
-                message: `Internal compiler invariant failed: ${validation.errors.join("; ")}`,
-                data: { ...errorMeta, repairHint: {
-                rule: "MCP_COMPILE_FAILED", recommendedAction: "Simplify the policy and retry compile_approval_rule.",
-              } },
-              },
-            },
-            500
-          );
-        }
+        const validation = compilePrompt(prompt);
+        if (validation instanceof Response) return validation;
         validatedAst = validation.ast;
         ruleSource = "compiled_prompt";
       }

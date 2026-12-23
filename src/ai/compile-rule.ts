@@ -1,3 +1,4 @@
+import { ApprovalWorkflowError } from "../shared/rpc";
 import { dryRunRuleAST, validateRuleAST } from "../rules/ast";
 import type {
   ConditionPredicate,
@@ -27,14 +28,15 @@ export function estimateTokenCount(text: string): number {
 }
 
 function parseNumberLiteral(raw: string): number | null {
-  const cleaned = raw.trim().replace(/[$,\s]/g, "").toLowerCase();
+  if (!/^[$€£]?\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?[km]?$/i.test(raw)) return null;
+  const cleaned = raw.replace(/[$€£,\s]/g, "").toLowerCase();
   const match = /^(-?\d+(?:\.\d+)?)(k|m)?$/.exec(cleaned);
   if (!match) return null;
   let val = Number(match[1]);
   if (!Number.isFinite(val)) return null;
   if (match[2] === "k") val *= 1_000;
   if (match[2] === "m") val *= 1_000_000;
-  return val;
+  return Number.isFinite(val) ? val : null;
 }
 
 function parseSinglePredicate(expr: string): ConditionPredicate | null {
@@ -43,7 +45,7 @@ function parseSinglePredicate(expr: string): ConditionPredicate | null {
 
   // 1. Explicit numeric field comparisons: Amount / Budget
   const explicitNum =
-    /^(amount|total|price|cost|spend|budget)\s*(>=|<=|>|<|==|!=|=|is\s+over|is\s+above|is\s+greater\s+than|exceeds|over|above|more\s+than|greater\s+than|at\s+least|is\s+under|is\s+below|is\s+less\s+than|under|below|less\s+than|at\s+most)\s*([$]?\d[\d,.]*[km]?)/i.exec(
+    /^(amount|total|price|cost|spend|budget)\s*(>=|<=|>|<|==|!=|=|is\s+over|is\s+above|is\s+greater\s+than|exceeds|over|above|more\s+than|greater\s+than|at\s+least|is\s+under|is\s+below|is\s+less\s+than|under|below|less\s+than|at\s+most)\s*([$€£]?\s*\d[\d,.]*[km]?)$/i.exec(
       text
     );
   if (explicitNum) {
@@ -63,7 +65,7 @@ function parseSinglePredicate(expr: string): ConditionPredicate | null {
 
   // 2. Implied "amount" comparison when written naturally like "under 1000" or "> 10000"
   const impliedNum =
-    /^(>=|<=|>|<|over|above|exceeds|more\s+than|greater\s+than|at\s+least|under|below|less\s+than|at\s+most)\s*([$]?\d[\d,.]*[km]?)/i.exec(
+    /^(>=|<=|>|<|over|above|exceeds|more\s+than|greater\s+than|at\s+least|under|below|less\s+than|at\s+most)\s*([$€£]?\s*\d[\d,.]*[km]?)$/i.exec(
       text
     );
   if (impliedNum) {
@@ -175,7 +177,30 @@ function parseConditionExpression(conditionText: string): RuleConditionNode | nu
     const predicates: ConditionPredicate[] = [];
     for (const andSeg of andSegments) {
       const pred = parseSinglePredicate(andSeg);
-      if (pred) predicates.push(pred);
+      if (!pred) return null;
+      if (typeof pred.value === "number") {
+        const symbol = andSeg.match(/[$€£]/)?.[0];
+        if (symbol) {
+          const currency = symbol === "$" ? "USD" : symbol === "£" ? "GBP" : "EUR";
+          predicates.push({ kind: "predicate", field: "currency", operator: "==", value: currency });
+        }
+      }
+      predicates.push(pred);
+    }
+    // A symbol adds a currency equality. An incompatible explicit condition
+    // would silently bypass this branch, potentially reaching auto-approval.
+    const currencies = predicates.filter(p => p.field === "currency");
+    const fixed = currencies.find(p => p.operator === "==");
+    if (fixed) {
+      const code = String(fixed.value).trim().toUpperCase();
+      for (const { operator, value } of currencies) {
+        const target = String(value).trim().toUpperCase();
+        const matches = Array.isArray(value) ? value.some(v => v.trim().toUpperCase() === code)
+          : operator === "!=" ? code !== target
+          : operator === "contains" ? code.includes(target)
+          : code === target;
+        if (!matches) invalidPolicy("Use consistent currency symbols and currency conditions in each AND group.");
+      }
     }
     if (predicates.length === 1) {
       parsedOrChildren.push(predicates[0]);
@@ -197,10 +222,14 @@ function parseConditionExpression(conditionText: string): RuleConditionNode | nu
   };
 }
 
+function invalidPolicy(detail: string): never {
+  throw new ApprovalWorkflowError("INVALID_RULE_PROMPT", detail, 422);
+}
+
 function parseActionOutcome(actionText: string, conditionSummary: string): RoutingOutcome {
   const cleaned = actionText.trim().replace(/^then\s+/i, "").replace(/\.$/, "").trim();
 
-  if (/\b(auto[-\s]?approve|automatically\s+approve|skip\s+approval)\b/i.test(cleaned)) {
+  if (/^(auto[-\s]?approve|automatically\s+approve|skip\s+approval)$/i.test(cleaned)) {
     return {
       mode: "auto_approve",
       stages: [],
@@ -209,7 +238,7 @@ function parseActionOutcome(actionText: string, conditionSummary: string): Routi
     };
   }
 
-  if (/\b(block|reject\s+immediately|deny|prohibit)\b/i.test(cleaned)) {
+  if (/^(block|reject(?:\s+immediately)?|deny|prohibit)$/i.test(cleaned)) {
     return {
       mode: "block",
       stages: [],
@@ -222,6 +251,10 @@ function parseActionOutcome(actionText: string, conditionSummary: string): Routi
     .replace(/^(require\s+approval\s+from|require|route\s+to|assign\s+to|escalate\s+to|needs?)\s+/i, "")
     .trim();
 
+  if (!strippedVerb || strippedVerb === cleaned || /\b(if|otherwise|else|block|reject|deny|prohibit|auto[-\s]?approve|automatically\s+approve|skip\s+approval)\b/i.test(strippedVerb)) {
+    invalidPolicy("Use one action per clause, such as require CFO, block or auto-approve.");
+  }
+
   const isParallelAll = /\bin\s+parallel\b|\bboth\b/i.test(strippedVerb);
   const isParallelAny = /\beither\b|\bany\s+of\b/i.test(strippedVerb);
 
@@ -232,7 +265,8 @@ function parseActionOutcome(actionText: string, conditionSummary: string): Routi
       .map((r) => cleanApproverRole(r))
       .filter(Boolean);
 
-    const approvers = roleList.length > 0 ? roleList : ["Department Manager"];
+    if (!roleList.length) invalidPolicy("Name the parallel approvers.");
+    const approvers = roleList;
     return {
       mode: "require_approvals",
       stages: [
@@ -259,7 +293,8 @@ function parseActionOutcome(actionText: string, conditionSummary: string): Routi
       .split(/\s*(?:\+|\band\b)\s*/i)
       .map((r) => cleanApproverRole(r))
       .filter(Boolean);
-    const approvers = parallelRoles.length > 0 ? parallelRoles : ["Finance Lead"];
+    if (!parallelRoles.length) invalidPolicy("Name the approver for each stage.");
+    const approvers = parallelRoles;
     return {
       name: `Stage ${idx + 1} — ${approvers.join(" + ")}`,
       executionMode: approvers.length > 1 ? "parallel_all" : "sequential",
@@ -268,14 +303,7 @@ function parseActionOutcome(actionText: string, conditionSummary: string): Routi
     };
   });
 
-  if (stages.length === 0) {
-    stages.push({
-      name: "Stage 1 — Finance Lead",
-      executionMode: "sequential",
-      approvers: ["Finance Lead"],
-      slaHours: 24,
-    });
-  }
+  if (!stages.length) invalidPolicy("Name at least one approver.");
 
   return {
     mode: "require_approvals",
@@ -292,6 +320,28 @@ function cleanApproverRole(raw: string): string {
     .trim();
 }
 
+// Evaluation stops at the first matching branch. A later, narrower tier is unreachable.
+function shadows(first: RuleConditionNode, next: RuleConditionNode): boolean {
+  if (JSON.stringify(first) === JSON.stringify(next)) return true;
+  if (next.kind === "group" && next.op === "OR") return next.conditions.every(b => shadows(first, b));
+  if (first.kind === "group") {
+    return first.op === "AND"
+      ? first.conditions.every(a => shadows(a, next))
+      : first.conditions.some(a => shadows(a, next));
+  }
+  if (next.kind === "group") return next.conditions.some(b => shadows(first, b));
+  if (first.kind !== "predicate" || next.kind !== "predicate" || first.field !== next.field ||
+      typeof first.value !== "number" || typeof next.value !== "number") return false;
+  const a = first.operator, b = next.operator;
+  if ((a === ">" || a === ">=") && (b === ">" || b === ">=" || b === "==")) {
+    return first.value < next.value || (first.value === next.value && (a === ">=" || b === ">"));
+  }
+  if ((a === "<" || a === "<=") && (b === "<" || b === "<=" || b === "==")) {
+    return first.value > next.value || (first.value === next.value && (a === "<=" || b === "<"));
+  }
+  return false;
+}
+
 export function compileRuleDeterministically(prompt: string): RuleSetAST {
   const normalizedPrompt = prompt.trim();
   const rawClauses = normalizedPrompt
@@ -304,6 +354,7 @@ export function compileRuleDeterministically(prompt: string): RuleSetAST {
 
   for (let i = 0; i < rawClauses.length; i++) {
     const clause = rawClauses[i];
+    if (customDefault) invalidPolicy("Use only one otherwise clause and place it last.");
 
     if (/^(otherwise|else|default)\b/i.test(clause)) {
       const actionPart = clause.replace(/^(otherwise|else|default)[,:\s]*/i, "");
@@ -311,18 +362,18 @@ export function compileRuleDeterministically(prompt: string): RuleSetAST {
       continue;
     }
 
-    // Split condition from action at ", require" / ", auto-approve" / ", then" / ", route" / ", block" or first comma
+    // A comma inside a grouped amount is never an action separator.
     const actionSplit =
-      /^(.*?)(?:,\s*|\s+then\s+)(?=(?:require|auto[-\s]?approve|automatically|route|assign|escalate|block|reject|needs?)\b)(.+)$/i.exec(
-        clause
-      ) ?? /^(if\s+.+?),\s*(.+)$/i.exec(clause);
-
-    if (!actionSplit) continue;
+      /^(.*?)(?:,\s*(?:then\s+)?|\s+then\s+)(?=(?:require|auto[-\s]?approve|automatically|skip|route|assign|escalate|block|reject|deny|prohibit|needs?)\b)(.+)$/i.exec(clause);
+    if (!actionSplit) invalidPolicy(`Missing or unsupported action in clause ${i + 1}.`);
     const condPart = actionSplit[1].trim();
     const actionPart = actionSplit[2].trim();
 
     const conditionNode = parseConditionExpression(condPart);
-    if (!conditionNode) continue;
+    if (!conditionNode) invalidPolicy(`Invalid condition or amount in clause ${i + 1}.`);
+    if (branches.some(branch => shadows(branch.condition, conditionNode))) {
+      invalidPolicy(`Clause ${i + 1} is unreachable. Put narrower thresholds first and remove duplicates.`);
+    }
 
     const cleanLabel = condPart.replace(/^if\s+/i, "").replace(/^when\s+/i, "").trim();
     const outcome = parseActionOutcome(actionPart, cleanLabel);
@@ -335,22 +386,7 @@ export function compileRuleDeterministically(prompt: string): RuleSetAST {
     });
   }
 
-  // If user wrote a terse prompt without standard "if ... , ...", guarantee a valid single-branch AST
-  if (branches.length === 0) {
-    const fallbackCondition =
-      parseConditionExpression(normalizedPrompt) ?? {
-        kind: "predicate" as const,
-        field: "amount" as const,
-        operator: ">" as const,
-        value: 10_000,
-      };
-    branches.push({
-      id: "branch-1",
-      label: "High-Value Spend Gate (Amount > $10,000)",
-      condition: fallbackCondition,
-      outcome: parseActionOutcome(normalizedPrompt, "Amount > 10000"),
-    });
-  }
+  if (!branches.length) invalidPolicy("Include at least one conditional approval rule.");
 
   const defaultOutcome: RoutingOutcome = customDefault ?? {
     mode: "require_approvals",
@@ -456,7 +492,7 @@ export async function compileApprovalRule(params: {
   const deterministicAst = compileRuleDeterministically(params.prompt);
   const check = validateRuleAST(deterministicAst);
   if (!check.valid) {
-    throw new Error(`Internal Rule AST invariant failed: ${check.errors.join("; ")}`);
+    invalidPolicy(check.errors.join("; "));
   }
 
   return {

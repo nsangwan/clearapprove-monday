@@ -498,7 +498,7 @@ it("routes checkout and Wise intake without cookies or caller-controlled destina
 
 it.each(["initialize", "tools/list"])("exposes workspace allowances separately from free MCP in %s", async method => {
   const response = await callWorker(new Request("https://example.test/mcp", {
-    method: "POST", body: JSON.stringify({ jsonrpc: "2.0", method, id: 1 }),
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", method, id: 1 }),
   }));
   expect(await response.json()).toMatchObject({ result: { _meta: {
     upgrade: { pro: { checkoutUrl: PRO } },
@@ -529,7 +529,7 @@ it("does not count discovery or schema-invalid arguments as tool runs", async ()
       ["tools/call", "evaluate_approval_routing", { item: { ...item, budget: "12" } }],
     ] as const) {
       const response = await callWorker(new Request(url, {
-        method: "POST", headers, body: JSON.stringify({
+        method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({
           jsonrpc: "2.0", id: 1, method, params: { name, arguments: { prompt: SPEC_POLICY_PROMPT, ...args } },
         }),
       }));
@@ -642,14 +642,14 @@ it("excludes probes, crawlers, previews, notifications and malformed JSON", asyn
       [origin, "?probe=1", {}],
     ] as const) {
       const headers = { "x-ops-telemetry-test": "1", ...extra };
-      await callWorker(new Request(host + "/mcp" + suffix, { method: "POST", headers, body: post("real") }));
+      await callWorker(new Request(host + "/mcp" + suffix, { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: post("real") }));
       await callWorker(new Request(host + "/checkout/pro" + suffix, { headers }));
       expect(await (await callWorker(new Request(host + "/" + suffix, { headers }))).text()).not.toContain("/beacon.js");
     }
     const marked = JSON.stringify({ jsonrpc: "2.0", method: "tools/call", id: 5,
       params: { ...params, _meta: { synthetic: true } } });
     for (const body of ["{", post(), post("probe-123"), marked]) {
-      await callWorker(new Request(origin + "/mcp", { method: "POST", headers: { "x-ops-telemetry-test": "1" }, body }));
+      await callWorker(new Request(origin + "/mcp", { method: "POST", headers: { "x-ops-telemetry-test": "1", "Content-Type": "application/json" }, body }));
     }
     expect(spy).not.toHaveBeenCalled();
   } finally {
@@ -661,7 +661,7 @@ it("returns the same upgrade metadata across discovery, success and repair", asy
   const call = async (method: string, prompt?: string) => {
     const params = { name: "compile_approval_rule", arguments: { prompt } };
     const response = await callWorker(new Request("https://clearapprove.pistacks.com/mcp", {
-      method: "POST", body: JSON.stringify({ method, jsonrpc: "2.0", id: 3, params }),
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ method, jsonrpc: "2.0", id: 3, params }),
     }));
     const result = await response.json<{ result?: { _meta: unknown }; error?: { data: { _meta: unknown } } }>();
     return result.result?._meta ?? result.error?.data._meta;
@@ -682,4 +682,65 @@ it("returns the same upgrade metadata across discovery, success and repair", asy
   expect(await call("tools/list")).toEqual(meta);
   expect(await call("tools/call", SPEC_POLICY_PROMPT)).toEqual(meta);
   expect(await call("tools/call", "x")).toEqual(meta);
+});
+
+describe("Procurement policy validation", () => {
+  // UK Contracts Finder, Gilbert Ward Academy PCSA, published 1 March 2024.
+  const award = {
+    itemId: "ocds-b5fd17-305c650b-7826-462e-90b4-e79f569f68bb",
+    itemName: " Gilbert Ward Academy - Temp Works (PCSA) (con_24450) ",
+    amount: 100818.37, currency: "GBP", department: "Department For Education",
+    vendorTier: " New ", counterparty: "Module-AR Limited", purchaseOrder: "PO-12",
+  };
+  function request(prompt: string, item?: typeof award, type = "application/json") {
+    return callWorker(new Request("https://example.test/mcp", {
+      method: "POST", headers: { "Content-Type": type },
+      body: JSON.stringify({
+        id: "probe-182", jsonrpc: "2.0", method: "tools/call",
+        params: { name: item ? "evaluate_approval_routing" : "compile_approval_rule", arguments: { prompt, item } },
+      }),
+    }));
+  }
+
+  it.each([
+    "If Amuont > 500, auto-approve",
+    "If Amount > 500 and Departmnt is IT, auto-approve",
+    "If Amount > 12,50, block",
+    "If Amount > 100, require CFO; if Ammount < 50, auto-approve",
+    "If Amount >= 1000, auto-approve; if Amount >= 1000, block",
+    "If Amount > 1000, auto-approve; if Amount > £10,000, block",
+    "If Amount > 500, require CFO then auto-approve",
+    "If Amount > 500, requre CFO",
+    "If Amount > 500, require CFO then skip approval",
+    "If Amount > 500, require CFO then automatically approve",
+    "If Currency is EUR and Amount > $100, block; otherwise auto-approve",
+    "If Amount > £1,000 and Amount < €2,000, auto-approve",
+  ])("rejects incomplete or unreachable rules in both tools — %s", async prompt => {
+    for (const item of [undefined, award]) {
+      expect(await (await request(prompt, item)).json()).toMatchObject({
+        error: { code: -32602, data: {
+          repairHint: { recommendedAction: expect.any(String) }, _meta: { upgrade: expect.any(Object) },
+        } },
+      });
+    }
+  });
+
+  it.each([
+    ["GBP", "Director"], ["EUR", "Treasury"], ["USD", "Finance"],
+  ])("respects grouped currency boundaries for %s", async (currency, role) => {
+    const prompt = "If Amount > £100,818.37, block; if Amount >= £100,818.37, then require Director; " +
+      "if Amount >= € 100,818.37, require Treasury; if Amount >= $100,818.37, require Finance";
+    const response = await request(prompt, { ...award, currency });
+    expect(await response.json()).toMatchObject({ result: { structuredContent: {
+      itemName: award.itemName.trim(), outcome: { stages: [{ approvers: [role] }] },
+    } } });
+  });
+
+  it("rejects non-JSON media before routing", async () => {
+    const response = await request(SPEC_POLICY_PROMPT, award, "text/csv");
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: -32600, data: {
+      repairHint: { rule: "MCP_CONTENT_TYPE" }, _meta: { upgrade: expect.any(Object) },
+    } } });
+  });
 });
