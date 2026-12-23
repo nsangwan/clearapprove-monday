@@ -190,11 +190,20 @@ describe("Polar Checkout Config, MCP Discovery & Stateless POST /mcp", () => {
       securedEnv
     );
     expect(listRes.status).toBe(200);
-    const listJson = (await listRes.json()) as { result: { tools: Array<{ name: string }> } };
+    const listJson = (await listRes.json()) as {
+      result: { tools: Array<{ name: string; description: string }> };
+    };
     expect(listJson.result.tools.map((t) => t.name)).toEqual([
       "compile_approval_rule",
       "evaluate_approval_routing",
     ]);
+    for (const tool of listJson.result.tools) {
+      expect(tool.description).toContain("$19/mo");
+      expect(tool.description).toContain("$79/mo");
+      expect(tool.description).toContain("https://clearapprove.pistacks.com/pricing");
+      expect(tool.description).toContain("https://clearapprove.pistacks.com/checkout/pro");
+      expect(tool.description).toContain("https://clearapprove.pistacks.com/checkout/enterprise");
+    }
   });
 
   it("executes compile_approval_rule and evaluate_approval_routing via real AST compiler/evaluator with upgrade metadata", async () => {

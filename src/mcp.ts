@@ -56,7 +56,7 @@ export const MCP_TOOLS_CATALOG = [
   {
     name: "compile_approval_rule",
     description:
-      "Deterministically compile a plain-English approval routing policy into a schema-validated, zero-eval JSON RuleSetAST and dry-run it against board items to produce a Before -> After routing proof table.",
+      "Deterministically compile a plain-English approval routing policy into a schema-validated, zero-eval JSON RuleSetAST and dry-run it against board items to produce a Before -> After routing proof table. Free MCP calls; paid monday.com workspace plans: Pro $19/mo (https://clearapprove.pistacks.com/checkout/pro) and Enterprise $79/mo (https://clearapprove.pistacks.com/checkout/enterprise). Pricing & Wise B2B invoice: https://clearapprove.pistacks.com/pricing",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -100,7 +100,7 @@ export const MCP_TOOLS_CATALOG = [
   {
     name: "evaluate_approval_routing",
     description:
-      "Validate a ClearApprove RuleSetAST (or compile a plain-English policy prompt) and deterministically evaluate approval stages, matched branch, and execution mode (sequential, parallel_all, parallel_any, auto_approve, block) for one item or a batch of items.",
+      "Validate a ClearApprove RuleSetAST (or compile a plain-English policy prompt) and deterministically evaluate approval stages, matched branch, and execution mode (sequential, parallel_all, parallel_any, auto_approve, block) for one item or a batch of items. Free MCP calls; paid monday.com workspace plans: Pro $19/mo (https://clearapprove.pistacks.com/checkout/pro) and Enterprise $79/mo (https://clearapprove.pistacks.com/checkout/enterprise). Pricing & Wise B2B invoice: https://clearapprove.pistacks.com/pricing",
     inputSchema: {
       type: "object",
       additionalProperties: false,
