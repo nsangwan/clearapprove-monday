@@ -26,7 +26,7 @@ const MIN_PROMPT_LENGTH = 5;
 const MAX_ITEMS_PER_CALL = 50;
 
 const limits = {
-  deterministicMcpCalls: "unlimited on all plans",
+  mcpCalls: "unlimited on all plans",
   maxItemsPerCall: MAX_ITEMS_PER_CALL,
   maxPromptLength: MAX_PROMPT_LENGTH,
   maxRequestBytes: MAX_MCP_BODY_BYTES,
@@ -56,7 +56,7 @@ export const MCP_TOOLS_CATALOG = [
   {
     name: "compile_approval_rule",
     description:
-      "Deterministically compile a plain-English approval routing policy into a schema-validated, zero-eval JSON RuleSetAST and dry-run it against board items to produce a Before -> After routing proof table. Free MCP calls; paid monday.com workspace plans: Pro $19/mo (https://clearapprove.pistacks.com/checkout/pro) and Enterprise $79/mo (https://clearapprove.pistacks.com/checkout/enterprise). Pricing & Wise B2B invoice: https://clearapprove.pistacks.com/pricing",
+      "Turn a plain-English approval routing policy into a validated JSON approval rule set and preview it against board items to produce a Before -> After routing proof table. Free MCP calls; paid monday.com workspace plans: Pro $19/mo (https://clearapprove.pistacks.com/checkout/pro) and Enterprise $79/mo (https://clearapprove.pistacks.com/checkout/enterprise). Pricing & Wise B2B invoice: https://clearapprove.pistacks.com/pricing",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -74,7 +74,7 @@ export const MCP_TOOLS_CATALOG = [
           minItems: 1,
           maxItems: MAX_ITEMS_PER_CALL,
           description:
-            "Optional board items to dry-run against the compiled AST. Omit to run against ClearApprove's built-in 5-item monday.com reference board.",
+            "Optional board items to preview against the approval rule set. Omit to run against ClearApprove's built-in 5-item monday.com reference board.",
           items: {
             type: "object",
             required: ["itemId", "itemName", "amount", "department", "vendorTier"],
@@ -100,7 +100,7 @@ export const MCP_TOOLS_CATALOG = [
   {
     name: "evaluate_approval_routing",
     description:
-      "Validate a ClearApprove RuleSetAST (or compile a plain-English policy prompt) and deterministically evaluate approval stages, matched branch, and execution mode (sequential, parallel_all, parallel_any, auto_approve, block) for one item or a batch of items. Free MCP calls; paid monday.com workspace plans: Pro $19/mo (https://clearapprove.pistacks.com/checkout/pro) and Enterprise $79/mo (https://clearapprove.pistacks.com/checkout/enterprise). Pricing & Wise B2B invoice: https://clearapprove.pistacks.com/pricing",
+      "Validate a ClearApprove approval rule set (or convert a plain-English policy prompt) and check approval stages, the matched branch, and execution mode (sequential, parallel_all, parallel_any, auto_approve, block) for one item or a batch of items. Free MCP calls; paid monday.com workspace plans: Pro $19/mo (https://clearapprove.pistacks.com/checkout/pro) and Enterprise $79/mo (https://clearapprove.pistacks.com/checkout/enterprise). Pricing & Wise B2B invoice: https://clearapprove.pistacks.com/pricing",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -112,14 +112,14 @@ export const MCP_TOOLS_CATALOG = [
         ast: {
           type: "object",
           description:
-            "A compiled ClearApprove RuleSetAST (version '1.0') to validate and evaluate. Provide either 'ast' or 'prompt'.",
+            "A ClearApprove approval rule set JSON object (version '1.0') to validate and evaluate. Provide either 'ast' or 'prompt'.",
         },
         prompt: {
           type: "string",
           minLength: MIN_PROMPT_LENGTH,
           maxLength: MAX_PROMPT_LENGTH,
           description:
-            "Optional plain-English policy prompt to compile deterministically before evaluation if 'ast' is omitted.",
+            "Optional plain-English policy prompt to convert into rules before evaluation if 'ast' is omitted.",
         },
         item: {
           type: "object",
@@ -146,7 +146,7 @@ export const MCP_TOOLS_CATALOG = [
           minItems: 1,
           maxItems: MAX_ITEMS_PER_CALL,
           description:
-            "Batch of board items to dry-run against the RuleSetAST. Provide either 'item' or 'items'.",
+            "Batch of board items to preview against the approval rule set. Provide either 'item' or 'items'.",
           items: {
             type: "object",
             required: ["itemId", "itemName", "amount", "department", "vendorTier"],
@@ -190,7 +190,7 @@ export function buildMcpRegistryManifest(origin = CLEARAPPROVE_BASE_URL) {
     name: "io.github.nsangwan/clearapprove",
     title: MCP_SERVER_TITLE,
     description:
-      "Deterministic multi-stage approval routing AST compiler and evaluator for monday.com workspaces with zero eval(), sequential/parallel gates, and SHA-256 audit trails.",
+      "Multi-stage approval routing rule builder and checker for monday.com workspaces with safe rule validation, sequential and parallel approval gates, and tamper-evident audit trails.",
     version: MCP_SERVER_VERSION,
     protocolVersion: MCP_PROTOCOL_VERSION,
     mondayAppId: CLEARAPPROVE_APP_ID,
@@ -266,7 +266,7 @@ export function buildMcpServerCard(
       activation: upgrade.activation,
       limits,
       freeTier:
-        "Free Starter ($0/mo) with unlimited deterministic approval AST compilation & evaluation MCP calls + 25,000 monthly Workers AI tokens",
+        "Free Starter ($0/mo) with unlimited rule-building & evaluation MCP calls + 25,000 monthly Workers AI tokens",
       proPlan: "ClearApprove Pro ($19/mo)",
       proCheckoutUrl: upgrade.pro.checkoutUrl,
       enterprisePlan: "ClearApprove Enterprise ($79/mo)",
@@ -510,7 +510,7 @@ export async function handleMcpPostJsonRpc(
           version: MCP_SERVER_VERSION,
         },
         instructions:
-          "Use compile_approval_rule to compile plain-English approval policies into a zero-eval JSON RuleSetAST with a Before -> After dry-run proof table, and evaluate_approval_routing to validate a RuleSetAST and evaluate approval stages for one or more board items.",
+          "Use compile_approval_rule to turn plain-English approval policies into a validated JSON approval rule set with a Before -> After preview table, and evaluate_approval_routing to validate a rule set and check approval stages for one or more board items.",
       },
     });
   }

@@ -190,7 +190,25 @@ describe("Polar Checkout Config, MCP Discovery & Stateless POST /mcp", () => {
       securedEnv
     );
     expect(listRes.status).toBe(200);
-    const listJson = (await listRes.json()) as {
+    const listRaw = await listRes.text();
+    for (const banned of [
+      "deterministic",
+      "zero-eval",
+      "RuleSetAST",
+      "workbench",
+      "co-pilot",
+      "non-summing",
+      "Socrata",
+      "strictly unbundled",
+      "evidence graph",
+      "discrepancy sheet",
+      "SHA-256",
+      "SQLite",
+      "Durable Object",
+    ]) {
+      expect(listRaw.toLowerCase()).not.toContain(banned.toLowerCase());
+    }
+    const listJson = JSON.parse(listRaw) as {
       result: { tools: Array<{ name: string; description: string }> };
     };
     expect(listJson.result.tools.map((t) => t.name)).toEqual([
