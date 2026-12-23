@@ -776,9 +776,9 @@ class ClearApproveClientApp {
       if (answerBox && data.copilotAnswer) {
         answerBox.innerHTML = `
           <div class="callout callout--info" style="margin-block-start:0.65rem;">
-            <strong>Document Co-Pilot Grounded Answer:</strong> ${escapeHtml(data.copilotAnswer)}
+            <strong>Document Q&A Answer:</strong> ${escapeHtml(data.copilotAnswer)}
             <span class="field-hint" style="display:block;margin-block-start:0.3rem;">
-              Source: ${escapeHtml(data.extractionSource)} • Remaining Monthly AI Token Ledger: ${data.tokenLedger.remainingTokens.toLocaleString(
+              Source: ${escapeHtml(data.extractionSource)} • Remaining Monthly Attachment Check Allowance: ${data.tokenLedger.remainingTokens.toLocaleString(
                 "en-US"
               )} / ${data.tokenLedger.monthlyLimit.toLocaleString("en-US")} tokens
             </span>
@@ -802,7 +802,7 @@ class ClearApproveClientApp {
     if (!q) {
       const answerBox = document.getElementById("drawer-copilot-answer");
       if (answerBox) {
-        answerBox.innerHTML = `<div class="callout callout--warning">Type a specific contract or invoice question first (for example: "Does this SOW include automatic renewal or exceed our $15,000 budget?") so Co-Pilot can verify the exact clause.</div>`;
+        answerBox.innerHTML = `<div class="callout callout--warning">Type a specific contract or invoice question first (for example: "Does this SOW include automatic renewal or exceed our $15,000 budget?") to check the exact clause.</div>`;
       }
       return;
     }
@@ -925,7 +925,7 @@ class ClearApproveClientApp {
       if (metaEl) {
         metaEl.innerHTML = `Compiled via <strong>${escapeHtml(
           data.compilerSource
-        )}</strong> • Typed AST Validation: <strong>PASSED (Zero eval)</strong> • ${
+        )}</strong> • Policy Validation: <strong>PASSED</strong> • ${
           data.savedRuleId
             ? `Active Board Policy ID: <code>${escapeHtml(data.savedRuleId)}</code>`
             : "Dry-Run Preview (not yet activated on new items)"
@@ -1116,7 +1116,7 @@ class ClearApproveClientApp {
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       this.showStatusBanner(
-        `Scheduled Durable Object SLA alarm every ${hours} hour(s) escalating overdue reviews to ${role} via monday.com Bell Notification.`,
+        `Scheduled SLA reminder every ${hours} hour(s) escalating overdue reviews to ${role} via monday.com Bell Notification.`,
         "success"
       );
       await this.refreshBoard();
