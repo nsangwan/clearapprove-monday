@@ -107,7 +107,7 @@ const router = {
           }
           return new Response(null, {
             status: 307,
-            headers: { Location: target, "Cache-Control": "no-store", ...(head ? {} : trackCheckout(ctx, request, pathname)) },
+            headers: { Location: target, "Cache-Control": "no-store", ...(head ? {} : trackCheckout(ctx, request, `/checkout/${plan}`)) },
           });
         }
         if (pathname === "/") {

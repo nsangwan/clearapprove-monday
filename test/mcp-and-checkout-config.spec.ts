@@ -179,7 +179,7 @@ describe("Polar Checkout Config, MCP Discovery & Stateless POST /mcp", () => {
       securedEnv
     );
     expect(pingRes.status).toBe(200);
-    expect(await pingRes.json()).toEqual({ jsonrpc: "2.0", id: 2, result: {} });
+    expect(await pingRes.json()).toMatchObject({ jsonrpc: "2.0", id: 2, result: { _meta: { toolName: "ping" } } });
 
     const listRes = await callWorker(
       new Request(mcpUrl, {
@@ -547,7 +547,7 @@ it("does not count GET discovery or schema-invalid arguments as tool runs", asyn
     } });
     const item = { itemId: "1", itemName: "Paper", amount: 12, department: "IT", vendorTier: "New" };
     for (const [method, name, args] of [
-      ["notifications/initialized"], ["ping"],
+      ["notifications/initialized"],
       ["tools/call", "compile_approval_rule", { prompt: 42 }],
       ["tools/call", "evaluate_approval_routing", { items: [item, { ...item, amount: "12" }] }],
       ["tools/call", "compile_approval_rule", { sampleItems: "invalid" }],
@@ -650,7 +650,7 @@ it.each(["/checkout/pro", "/checkout/enterprise", "/api/checkout/pro", "/api/che
       expect(api.status).toBe(503);
       expect(await api.json()).toEqual({ error: "Checkout unavailable" });
       expect(spy).toHaveBeenCalledTimes(1);
-      expect(JSON.parse(String(spy.mock.calls[0][1]?.body))).toMatchObject({ route: path, stage: "upgrade_click" });
+      expect(JSON.parse(String(spy.mock.calls[0][1]?.body))).toMatchObject({ route: pro ? "/checkout/pro" : "/checkout/enterprise", stage: "upgrade_click", ipHash: expect.stringMatching(/^[0-9a-f]{16}$/) });
     } finally {
       spy.mockRestore();
     }
@@ -692,7 +692,9 @@ it("returns the same upgrade metadata across discovery, success and repair", asy
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ method, jsonrpc: "2.0", id: 3, params }),
     }));
     const result = await response.json<{ result?: { _meta: unknown }; error?: { data: { _meta: unknown } } }>();
-    return result.result?._meta ?? result.error?.data._meta;
+    expect(JSON.stringify(result)).not.toMatch(/workbench|deterministic|co-pilot|non-summing|evidence graph|discrepancy sheet/i);
+    const metadata = (result.result?._meta ?? result.error?.data._meta) as { upgrade: unknown; limits: unknown };
+    return { upgrade: metadata.upgrade, limits: metadata.limits };
   };
   const meta = await call("initialize");
   expect(meta).toMatchObject({ upgrade: {
@@ -707,7 +709,9 @@ it("returns the same upgrade metadata across discovery, success and repair", asy
     pro: { startUrl: PRO }, enterprise: { startUrl: ENTERPRISE },
     wiseB2b: { invoiceUrl: "https://clearapprove.pistacks.com/?upgrade=wise" },
   } });
-  expect(await call("tools/list")).toEqual(meta);
+  for (const method of ["tools/list", "ping", "resources/list", "prompts/list"]) {
+    expect(await call(method)).toEqual(meta);
+  }
   expect(await call("tools/call", SPEC_POLICY_PROMPT)).toEqual(meta);
   expect(await call("tools/call", "x")).toEqual(meta);
 });
@@ -774,6 +778,8 @@ describe("Procurement policy validation", () => {
 });
 
 it.each([
+  ...["initialize", "tools/list", "resources/list", "prompts/list", "ping"].map(method =>
+    [method, "codex-mcp-client", "Codex/2", "codex-mcp-client"]),
   ["initialize", "Claude Desktop", "cursor/1", "claude-desktop"],
   ["tools/list", "private@example.org", "Codex/2", "codex"],
   ["tools/list", "private@example.org", "private@example.org", "unknown"],
@@ -784,15 +790,27 @@ it.each([
     const params = { clientInfo: { name }, name: "evaluate_approval_routing", arguments: {
       prompt: SPEC_POLICY_PROMPT, item: { itemId: "1001", itemName: "Paper", amount: 12, department: "IT", vendorTier: "New" },
     } };
-    await callWorker(new Request("https://clearapprove.pistacks.com/mcp", {
+    const response = await callWorker(new Request("https://clearapprove.pistacks.com/mcp", {
       method: "POST", headers: { "x-ops-telemetry-test": "1", "Content-Type": "application/json",
         "User-Agent": ua, Referer: "https://example.org/private" },
       body: JSON.stringify({ jsonrpc: "2.0", method, params, id: 2 }),
     }));
+    const toolName = method === "tools/call" ? params.name : method;
+    const payload = await response.json();
+    expect(JSON.stringify(payload)).not.toMatch(/workbench|deterministic|co-pilot|non-summing|evidence graph|discrepancy sheet/i);
+    expect(payload).toMatchObject({ result: {
+      _meta: { toolName, client, upgrade: {
+        pro: { price: "$19/mo", checkoutUrl: PRO },
+        enterprise: { price: "$79/mo", checkoutUrl: ENTERPRISE },
+        wiseB2b: { invoiceUrl: WISE_B2B_INVOICE_URL },
+      } },
+      ...(method === "resources/list" && { resources: [] }),
+      ...(method === "prompts/list" && { prompts: [] }),
+    } });
     expect(spy).toHaveBeenCalledTimes(1);
     const init = spy.mock.calls[0][1];
     expect(JSON.parse(String(init?.body))).toMatchObject({
-      stage: "mcp_call", toolName: method === "tools/call" ? params.name : method, client, clientInfo: { name: client },
+      stage: "mcp_call", toolName, client, clientInfo: { name: client },
     });
     expect(JSON.stringify(init)).not.toMatch(/private|Paper|Finance Lead|1\.2/);
   } finally {
@@ -800,17 +818,17 @@ it.each([
   }
 });
 
-it.each(["iframe", "document"])("counts activated same-origin result pricing in a %s", async dest => {
+it.each([["iframe", "/item-view"], ["document", "/"]])("counts activated same-origin result pricing in a %s from %s", async (dest, source) => {
   const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("ok"));
   try {
     for (const site of ["none", "same-origin"]) {
       await callWorker(new Request("https://clearapprove.pistacks.com/monday-pricing", {
-        headers: { ...navigation, "Sec-Fetch-Dest": dest, "Sec-Fetch-Site": site, Referer: "https://clearapprove.pistacks.com/item-view" },
+        headers: { ...navigation, "Sec-Fetch-Dest": dest, "Sec-Fetch-Site": site, Referer: "https://clearapprove.pistacks.com" + source },
       }));
     }
     expect(spy).toHaveBeenCalledTimes(1);
     expect(JSON.parse(String(spy.mock.calls[0][1]?.body))).toMatchObject({
-      stage: "upgrade_click", route: "/item-view", context: "post-approval-result", ipHash: expect.stringMatching(/^[a-f0-9]{16}$/),
+      stage: "upgrade_click", route: "/monday-pricing", context: "post-approval-result", ipHash: expect.stringMatching(/^[a-f0-9]{16}$/),
     });
   } finally {
     spy.mockRestore();

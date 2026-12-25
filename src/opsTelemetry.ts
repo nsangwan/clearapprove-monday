@@ -233,7 +233,7 @@ export function shouldSkipOpsFetch(request?: Request): boolean {
 
 const checkoutCookie = "__Host-clearapprove_checkout";
 
-export function trackCheckout(ctx: ExecutionContext, request: Request, route: string): Record<string, string> {
+export function trackCheckout(ctx: ExecutionContext, request: Request, route: "/monday-pricing" | "/checkout/pro" | "/checkout/enterprise"): Record<string, string> {
   const h = request.headers;
   const ua = h.get("user-agent") ?? "";
   const pricing = route === "/monday-pricing";
@@ -253,7 +253,6 @@ export function trackCheckout(ctx: ExecutionContext, request: Request, route: st
 
   if (pricing) {
     if (!["/", "/item-view", "/board-view"].some(path => ref === origin + path)) return {};
-    route = new URL(ref).pathname;
   }
   emitOps(ctx, request, {
     app: OPS_APP, kind: "funnel", stage: "upgrade_click", route,

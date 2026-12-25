@@ -56,7 +56,7 @@ export const MCP_TOOLS_CATALOG = [
   {
     name: "compile_approval_rule",
     description:
-      "Turn a plain-English approval routing policy into a validated JSON approval rule set and preview it against board items to produce a Before -> After routing proof table. Free MCP calls; paid monday.com workspace plans: Pro $19/mo (https://clearapprove.pistacks.com/checkout/pro) and Enterprise $79/mo (https://clearapprove.pistacks.com/checkout/enterprise). Pricing & Wise B2B invoice: https://clearapprove.pistacks.com/pricing",
+      "Turn a plain-English approval routing policy into a validated JSON approval rule set and preview it against board items to produce a Before -> After routing proof table. Free MCP calls; paid monday.com workspace plans: Pro $19/mo (https://clearapprove.pistacks.com/checkout/pro) and Enterprise $79/mo (https://clearapprove.pistacks.com/checkout/enterprise). Pricing: https://clearapprove.pistacks.com/pricing. Request a Wise B2B invoice: https://clearapprove.pistacks.com/?upgrade=wise",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -100,7 +100,7 @@ export const MCP_TOOLS_CATALOG = [
   {
     name: "evaluate_approval_routing",
     description:
-      "Validate a ClearApprove approval rule set (or convert a plain-English policy prompt) and check approval stages, the matched branch, and execution mode (sequential, parallel_all, parallel_any, auto_approve, block) for one item or a batch of items. Free MCP calls; paid monday.com workspace plans: Pro $19/mo (https://clearapprove.pistacks.com/checkout/pro) and Enterprise $79/mo (https://clearapprove.pistacks.com/checkout/enterprise). Pricing & Wise B2B invoice: https://clearapprove.pistacks.com/pricing",
+      "Validate a ClearApprove approval rule set (or convert a plain-English policy prompt) and check approval stages, the matched branch, and execution mode (sequential, parallel_all, parallel_any, auto_approve, block) for one item or a batch of items. Free MCP calls; paid monday.com workspace plans: Pro $19/mo (https://clearapprove.pistacks.com/checkout/pro) and Enterprise $79/mo (https://clearapprove.pistacks.com/checkout/enterprise). Pricing: https://clearapprove.pistacks.com/pricing. Request a Wise B2B invoice: https://clearapprove.pistacks.com/?upgrade=wise",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -494,7 +494,7 @@ export async function handleMcpPostJsonRpc(
             repairHint: {
               rule: "MCP_INVALID_REQUEST",
               recommendedAction:
-                "Include jsonrpc: '2.0' and a supported method ('initialize', 'notifications/initialized', 'ping', 'tools/list', or 'tools/call').",
+                "Include jsonrpc: '2.0' and a supported method ('initialize', 'notifications/initialized', 'ping', 'resources/list', 'prompts/list', 'tools/list', or 'tools/call').",
               examplePayload: {
                 jsonrpc: "2.0",
                 id: 1,
@@ -509,21 +509,22 @@ export async function handleMcpPostJsonRpc(
   }
 
   const params = isPlainObject(body.params) ? body.params : {};
+  const info = isPlainObject(params.clientInfo) ? params.clientInfo : {};
+  const client = clientLabel(info.name) ?? clientLabel(request.headers.get("user-agent")) ?? "unknown";
   const recordSuccess = (toolName: string, run?: Run) => {
-    if (typeof rpcId !== "string" && !Number.isFinite(rpcId)) return;
-    if (typeof rpcId === "string" && /^(?:probe|synthetic|smoke|healthcheck)(?:[-_:]|$)/i.test(rpcId)) return;
-    for (const meta of [body._meta, params._meta]) {
-      if (isPlainObject(meta) && ["probe", "synthetic", "internal"].some(key =>
-        meta[key] === true || meta[key] === 1 || meta[key] === "1" || meta[key] === "true"
-      )) return;
+    const meta = { upgrade, limits, toolName, client };
+    if (typeof rpcId !== "string" && !Number.isFinite(rpcId)) return meta;
+    if (typeof rpcId === "string" && /^(?:probe|synthetic|smoke|healthcheck)(?:[-_:]|$)/i.test(rpcId)) return meta;
+    for (const flags of [body._meta, params._meta]) {
+      if (isPlainObject(flags) && ["probe", "synthetic", "internal"].some(key =>
+        flags[key] === true || flags[key] === 1 || flags[key] === "1" || flags[key] === "true"
+      )) return meta;
     }
     if (run && !/^(?:sample|demo|qa|preview|internal)(?:[-_:]|$)/i.test(String(rpcId)) &&
         ![body._meta, params._meta].some(meta => isPlainObject(meta) &&
           ["sample", "demo", "qa", "preview"].some(key => meta[key]))) {
       capture(ctx, request, env?.OPS_EVAL_INGEST_TOKEN, run);
     }
-    const info = isPlainObject(params.clientInfo) ? params.clientInfo : {};
-    const client = clientLabel(info.name) ?? clientLabel(request.headers.get("user-agent")) ?? "unknown";
     emitOps(ctx, request, {
       app: OPS_APP,
       kind: "funnel",
@@ -534,15 +535,16 @@ export async function handleMcpPostJsonRpc(
       clientInfo: { name: client },
       context: `tool:${toolName}`,
     });
+    return meta;
   };
 
   if (method === "initialize") {
-    recordSuccess(method);
+    const _meta = recordSuccess(method);
     return mcpJsonResponse({
       jsonrpc: "2.0",
       id: rpcId,
       result: {
-        _meta: { upgrade, limits },
+        _meta,
         protocolVersion: MCP_PROTOCOL_VERSION,
         capabilities: {
           tools: { listChanged: false },
@@ -570,18 +572,20 @@ export async function handleMcpPostJsonRpc(
     });
   }
 
-  if (method === "ping") {
-    return mcpJsonResponse({ jsonrpc: "2.0", id: rpcId, result: {} });
+  if (method === "ping" || method === "resources/list" || method === "prompts/list") {
+    const entries = method === "resources/list" ? { resources: [] }
+      : method === "prompts/list" ? { prompts: [] } : {};
+    return mcpJsonResponse({ jsonrpc: "2.0", id: rpcId, result: { ...entries, _meta: recordSuccess(method) } });
   }
 
   if (method === "tools/list") {
-    recordSuccess(method);
+    const _meta = recordSuccess(method);
     return mcpJsonResponse({
       jsonrpc: "2.0",
       id: rpcId,
       result: {
         tools: MCP_TOOLS_CATALOG,
-        _meta: { upgrade, limits },
+        _meta,
       },
     });
   }
@@ -759,12 +763,12 @@ export async function handleMcpPostJsonRpc(
 
       const proofTable = dryRunRuleAST(validation.ast, sampleItems);
       const changedCount = proofTable.filter((row) => row.changed).length;
-      recordSuccess(toolName, args.sampleItems ? { action: "compile_approval_rule", items: sampleItems, changed: changedCount } : undefined);
+      const _meta = recordSuccess(toolName, args.sampleItems ? { action: "compile_approval_rule", items: sampleItems, changed: changedCount } : undefined);
       const structuredContent = {
         ast: validation.ast,
         validationPassed: true,
         evalFree: true,
-        compilerSource: "deterministic_compiler",
+        compilerSource: "rule_compiler",
         proofTable,
         summary: {
           branchCount: validation.ast.branches.length,
@@ -786,7 +790,7 @@ export async function handleMcpPostJsonRpc(
             },
           ],
           structuredContent,
-          _meta: { upgrade, limits },
+          _meta,
         },
       });
     }
@@ -938,7 +942,7 @@ export async function handleMcpPostJsonRpc(
 
         const evaluated = evaluateRuleAST(validatedAst, check.item);
         const stagesSummary = summarizeStages(evaluated.outcome.mode, evaluated.outcome.stages);
-        recordSuccess(toolName, { action: "evaluate_approval_routing", items: [check.item], stages: evaluated.outcome.stages.length });
+        const _meta = recordSuccess(toolName, { action: "evaluate_approval_routing", items: [check.item], stages: evaluated.outcome.stages.length });
         const structuredContent = {
           ruleSource,
           validationPassed: true,
@@ -964,7 +968,7 @@ export async function handleMcpPostJsonRpc(
               },
             ],
             structuredContent,
-            _meta: { upgrade, limits },
+            _meta,
           },
         });
       }
@@ -1020,7 +1024,7 @@ export async function handleMcpPostJsonRpc(
       }
 
       const proofTable = dryRunRuleAST(validatedAst, normalizedItems);
-      recordSuccess(toolName, { action: "evaluate_approval_routing", items: normalizedItems,
+      const _meta = recordSuccess(toolName, { action: "evaluate_approval_routing", items: normalizedItems,
         changed: proofTable.filter(row => row.changed).length });
       const structuredContent = {
         ruleSource,
@@ -1044,7 +1048,7 @@ export async function handleMcpPostJsonRpc(
             },
           ],
           structuredContent,
-          _meta: { upgrade, limits },
+          _meta,
         },
       });
     }
@@ -1086,7 +1090,7 @@ export async function handleMcpPostJsonRpc(
       data: { ...errorMeta, repairHint: {
         rule: "MCP_UNKNOWN_METHOD", recommendedAction: "Use tools/list, then tools/call with a listed tool name.",
       } },
-      message: `Method not found: '${method}'. Supported methods: initialize, notifications/initialized, ping, tools/list, tools/call.`,
+      message: `Method not found: '${method}'. Supported methods: initialize, notifications/initialized, ping, resources/list, prompts/list, tools/list, tools/call.`,
     },
   });
 }

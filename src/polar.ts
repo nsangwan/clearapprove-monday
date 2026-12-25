@@ -131,7 +131,7 @@ export function buildUpgradeMetadata(
 ): UpgradeMetadata {
   const config = resolveCheckoutConfig(origin);
   return {
-    guidance: "Rule-checking MCP calls are free. For more monday.com users or a higher monthly AI allowance, review activation before opening a plan’s startUrl.",
+    guidance: `MCP calls are free. For more monday.com users or a higher monthly AI allowance, review activation and check out with Polar: Pro $19/mo ${config.checkout.pro} or Enterprise $79/mo ${config.checkout.enterprise}. Request a Wise B2B invoice: ${config.checkout.wiseB2b}`,
     activation: activationInstructions(env),
     pro: {
       name: "ClearApprove Pro",
