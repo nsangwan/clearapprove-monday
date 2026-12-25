@@ -120,6 +120,7 @@ const router = {
           return htmlResponse(renderWorkspacePage("board-view", !!env.MONDAY_SIGNING_SECRET?.trim()));
         }
         if (pathname === "/pricing" || pathname === "/monday-pricing") {
+          if (!head && pathname === "/monday-pricing") trackCheckout(ctx, request, pathname);
           return htmlResponse(renderPricingPage());
         }
         if (pathname === "/demo-video") {
@@ -667,7 +668,7 @@ const router = {
       return jsonResponse(
         {
           error:
-            "ClearApprove encountered an unexpected server error while processing your request. Your SQLite Durable Object audit trail was not altered.",
+            "ClearApprove could not complete your request. Check the audit trail before trying again.",
           code: "INTERNAL_ERROR",
         },
         500

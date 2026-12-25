@@ -1,5 +1,5 @@
 export function trackConversion(
-  stage: "sample_run" | "upgrade_click",
+  stage: "sample_run",
   context: string,
   route: string,
   send: (url: string, body: Blob) => boolean
@@ -13,9 +13,4 @@ export function trackConversion(
   }
   const options = { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: true };
   void fetch(endpoint, options).catch(() => {});
-}
-
-export function trackUpgrade(event: Pick<Event, "stopPropagation">, route: string, send: Parameters<typeof trackConversion>[3]) {
-  event.stopPropagation();
-  trackConversion("upgrade_click", "post-approval-result", route, send);
 }

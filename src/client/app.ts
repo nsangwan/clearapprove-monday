@@ -1,5 +1,5 @@
 import { presets, simulatePurchase } from "../shared/presets";
-import { trackConversion, trackUpgrade } from "../shared/conversion";
+import { trackConversion } from "../shared/conversion";
 import { MondaySdkBridge, type MondayIframeContext } from "./monday-bridge";
 import type {
   ApprovalItemWorkflow,
@@ -83,9 +83,6 @@ class ClearApproveClientApp {
 
     const telemetry = document.querySelector('script[data-app="clearapprove-monday"]');
     const send = (url: string, body: Blob) => navigator.sendBeacon(url, body);
-    root.querySelector('[data-upgrade-cta="post-approval-result"]')?.addEventListener("click", event => {
-      if (telemetry) trackUpgrade(event, location.pathname, send);
-    });
     for (const button of root.querySelectorAll<HTMLButtonElement>("[data-preset]")) {
       const sample = presets.find(p => p.id === button.dataset.preset);
       if (!sample) continue;
@@ -845,7 +842,7 @@ class ClearApproveClientApp {
           <div class="callout callout--info" style="margin-block-start:0.65rem;">
             <strong>Document Q&A Answer:</strong> ${escapeHtml(data.copilotAnswer)}
             <span class="field-hint" style="display:block;margin-block-start:0.3rem;">
-              Source: ${escapeHtml(data.extractionSource)} • Remaining Monthly Attachment Check Allowance: ${data.tokenLedger.remainingTokens.toLocaleString(
+              Source: ${data.extractionSource === "deterministic_verifier" ? "Document checks" : "AI-assisted document checks"} • Remaining Monthly Attachment Check Allowance: ${data.tokenLedger.remainingTokens.toLocaleString(
                 "en-US"
               )} / ${data.tokenLedger.monthlyLimit.toLocaleString("en-US")} tokens
             </span>
@@ -990,9 +987,7 @@ class ClearApproveClientApp {
       }
 
       if (metaEl) {
-        metaEl.innerHTML = `Compiled via <strong>${escapeHtml(
-          data.compilerSource
-        )}</strong> • Policy Validation: <strong>PASSED</strong> • ${
+        metaEl.innerHTML = `Compiled via <strong>${data.compilerSource === "workers_ai" ? "AI assistance" : "policy rules"}</strong> • Policy Validation: <strong>PASSED</strong> • ${
           data.savedRuleId
             ? `Active Board Policy ID: <code>${escapeHtml(data.savedRuleId)}</code>`
             : "Dry-Run Preview (not yet activated on new items)"

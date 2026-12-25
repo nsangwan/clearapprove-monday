@@ -1,3 +1,4 @@
+import { sha256Hex } from "./audit/hash-chain";
 import { fetchWithoutRedirect } from "./fetchWithoutRedirect";
 export const OPS_INGEST_URL = "https://ops.pistacks.com/v1/ingest";
 export const OPS_APP = "clearapprove-monday";
@@ -18,6 +19,9 @@ export type OpsEventPayload =
       kind: "funnel";
       stage: "pageview" | "real_run" | "mcp_call" | "upgrade_click" | "checkout_paid";
       route: string;
+      toolName?: string;
+      client?: string;
+      clientInfo?: { name: string };
       context?: string;
     }
   | {
@@ -232,19 +236,30 @@ const checkoutCookie = "__Host-clearapprove_checkout";
 export function trackCheckout(ctx: ExecutionContext, request: Request, route: string): Record<string, string> {
   const h = request.headers;
   const ua = h.get("user-agent") ?? "";
-  if (request.method !== "GET" || shouldSkipOpsFetch(request) ||
-      h.get("sec-fetch-mode") !== "navigate" || h.get("sec-fetch-dest") !== "document" ||
+  const pricing = route === "/monday-pricing";
+  const dest = h.get("sec-fetch-dest");
+  const origin = new URL(request.url).origin;
+  const ref = sanitizeRequestUrl(h.get("referer") ?? "");
+  if (request.method !== "GET" || shouldSkipOpsFetch(request) || !h.get("cf-connecting-ip") ||
+      (ref && new URL(ref).origin !== origin) ||
+      h.get("sec-fetch-mode") !== "navigate" || (dest !== "document" && !(pricing && dest === "iframe")) ||
       h.get("sec-fetch-user") !== "?1" ||
-      !["same-origin", "same-site", "cross-site", "none"].includes(h.get("sec-fetch-site") ?? "") ||
+      h.get("sec-fetch-site") !== "same-origin" ||
       !/^Mozilla\/5\.0\b/i.test(ua) || /bot|headless|preview|curl|wget|python/i.test(ua) ||
       (request.cf?.botManagement as { verifiedBot?: boolean } | undefined)?.verifiedBot ||
       ["purpose", "sec-purpose", "x-purpose", "x-moz", "x-request-purpose"].some(name =>
         /prefetch|prerender|preview/i.test(h.get(name) ?? "")) ||
       h.get("cookie")?.split(";").some(pair => pair.trim().startsWith(checkoutCookie + "="))) return {};
 
+  if (pricing) {
+    if (!["/", "/item-view", "/board-view"].some(path => ref === origin + path)) return {};
+    route = new URL(ref).pathname;
+  }
   emitOps(ctx, request, {
-    app: OPS_APP, kind: "funnel", stage: "upgrade_click", route, context: "polar_redirect",
+    app: OPS_APP, kind: "funnel", stage: "upgrade_click", route,
+    context: pricing ? "post-approval-result" : "polar_redirect",
   });
+  if (pricing) return {};
   return { "Set-Cookie": checkoutCookie + "=1; Path=/; Max-Age=30; HttpOnly; Secure; SameSite=Lax" };
 }
 
@@ -269,15 +284,26 @@ export async function reportOps(event: OpsEventPayload, request?: Request): Prom
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
     };
-    const ua = request?.headers.get("user-agent");
+    const mcp = event.kind === "funnel" && event.stage === "mcp_call";
+    // Ops treats absent/short UAs as bots. Preserve automation classification without forwarding identifiers.
+    const rawUA = request?.headers.get("user-agent") ?? "";
+    const automated = /bot|bingpreview|headless|curl|wget|python-urllib|gtmetrix/i.test(rawUA);
+    const ua = mcp ? (automated ? "ClearApproveBot" : "ClearApprove-MCP") : rawUA;
     if (ua) headers["User-Agent"] = ua;
-    const ref = sanitizeRequestUrl(request?.headers.get("referer") ?? "");
+    const ref = mcp ? "" : sanitizeRequestUrl(request?.headers.get("referer") ?? "");
     if (ref) headers["Referer"] = ref;
 
+    const ip = request?.headers.get("cf-connecting-ip");
+    const payload = { ...event, ...(ref && { referrer: ref }) };
+    if (event.kind === "funnel" && event.stage === "upgrade_click" && ip) {
+      const day = new Date().toISOString().slice(0, 10);
+      const digest = await sha256Hex(`${OPS_APP}:${day}:${ip}`);
+      Object.assign(payload, { ipHash: digest.slice(0, 16) });
+    }
     const opsTask = fetchWithoutRedirect(OPS_INGEST_URL, {
       method: "POST",
       headers,
-      body: JSON.stringify(ref ? { ...event, referrer: ref } : event),
+      body: JSON.stringify(payload),
     }).catch(() => {});
 
     const sentryTask = reportSentryEvent(event, request).catch(() => {});

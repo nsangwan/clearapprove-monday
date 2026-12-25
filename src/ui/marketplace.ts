@@ -387,7 +387,7 @@ export function buildLlmsTxt(checkout?: {
 
   return `# ClearApprove for monday.com (PiStack)
 
-> Multi-stage sequential and parallel approvals for monday.com with side-by-side inline SOW/invoice/proof preview, Cloudflare Workers AI plain-English rule compilation + 5-item deterministic Before -> After proof table, two-way GraphQL status/update sync, and permanent zero-lockout SHA-256 CSV audit trails.
+> Route monday.com approvals in sequence or in parallel. Preview documents alongside board items, test approval policies in plain English, sync status updates and export the audit trail as CSV.
 
 - **monday.com App ID:** ${CLEARAPPROVE_APP_ID}
 - **Live Workspace & Sandbox:** ${CLEARAPPROVE_BASE_URL}/
@@ -395,8 +395,8 @@ export function buildLlmsTxt(checkout?: {
 - **Instant Card Checkout (Polar):**
   - **Pro ($19/mo):** ${proUrl}
   - **Enterprise ($79/mo):** ${enterpriseUrl}
-- Polar workspace allowances per board (users / monthly AI tokens) are Free 3 / 25,000, Pro 50 / 500,000 and Enterprise unlimited / 2,000,000. ${activation}
-- Deterministic MCP calls are free and unlimited on all plans (50 items, 2,000 prompt characters and 128 KiB per request).
+- ${activation}
+- MCP calls are free and unlimited on all plans (50 items, 2,000 prompt characters and 128 KiB per request).
 - **Wise B2B Invoice:** ${wiseUrl}
 - **Animated 3-Step Demo Walkthrough:** ${CLEARAPPROVE_BASE_URL}/demo-video
 - **How to Use & Reviewer Guide:** ${CLEARAPPROVE_BASE_URL}/how-to-use
@@ -409,12 +409,11 @@ export function buildLlmsTxt(checkout?: {
 - **MCP Server Card:** \`GET ${CLEARAPPROVE_BASE_URL}/.well-known/mcp/server-card.json\`
 - **MCP Registry Manifest:** \`GET ${CLEARAPPROVE_BASE_URL}/.well-known/mcp.json\`
 - **Checkout Config API:** \`GET ${CLEARAPPROVE_BASE_URL}/api/v1/config\`
-- **Deterministic MCP Tools:**
-  1. \`compile_approval_rule\`: Compiles a plain-English approval policy into a schema-validated, zero-eval JSON \`RuleSetAST\` and dry-runs a Before -> After proof table.
-  2. \`evaluate_approval_routing\`: Validates a \`RuleSetAST\` (or compiles a policy prompt) and evaluates matched branch, stage sequence, and execution mode (\`sequential\`, \`parallel_all\`, \`parallel_any\`, \`auto_approve\`, \`block\`) for one or more board items.
+- **MCP Tools:**
+  1. \`compile_approval_rule\` turns a plain-English policy into validated JSON and previews the changes.
+  2. \`evaluate_approval_routing\` checks a rule set or policy prompt against board items and returns the matching approval stages.
 
-## Architecture & Security Highlights
-- **AI Compiler + Deterministic Verifier:** Uses Cloudflare Workers AI (\`@cf/meta/llama-3.3-70b-instruct-fp8-fast\`) to compile plain-English approval policies into strict, schema-validated JSON Rule ASTs (\`evalFree: true\`, zero \`eval()\`), consuming 0 monday.com AI credits.
-- **Zero-Token Live Routing & Integer-Cent Cross-Checks:** Live stage routing, penny-exact SOW-vs-board column checks, and SHA-256 audit chaining execute 100% deterministically inside per-board Cloudflare SQLite Durable Objects (\`ApprovalBoardDO\`).
+## Approval checks
+- Live routing, amount checks and audit logging run separately for each board and consume no monday.com AI credits.
 `;
 }

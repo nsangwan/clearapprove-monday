@@ -169,7 +169,7 @@ export function buildSeedWorkflows(accountId: string, boardId: string): Approval
                 <circle cx="540" cy="70" r="95" fill="#38bdf8" fill-opacity="0.18"/>
                 <rect x="36" y="34" width="168" height="28" rx="14" fill="#22c55e" fill-opacity="0.22" stroke="#4ade80"/>
                 <text x="52" y="53" fill="#bbf7d0" font-family="system-ui, sans-serif" font-size="12" font-weight="700">PRINT PROOF v4 • 300 DPI</text>
-                <text x="36" y="122" fill="#ffffff" font-family="system-ui, sans-serif" font-size="30" font-weight="800">Ship Deterministic Approvals.</text>
+                <text x="36" y="122" fill="#ffffff" font-family="system-ui, sans-serif" font-size="30" font-weight="800">Route Approvals Consistently.</text>
                 <text x="36" y="158" fill="#bae6fd" font-family="system-ui, sans-serif" font-size="17">Zero blind downloads. Cryptographic audit trails inside monday.com.</text>
                 <rect x="36" y="210" width="568" height="74" rx="10" fill="#020617" fill-opacity="0.58" stroke="#334155"/>
                 <text x="54" y="240" fill="#e2e8f0" font-family="system-ui, sans-serif" font-size="13" font-weight="600">Nordic Atelier Print Studio • Quote #NAP-882 • Total: $6,400.00 USD (Within $6,500 Budget)</text>

@@ -2,7 +2,7 @@ import { env, exports } from "cloudflare:workers";
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
-import { trackConversion, trackUpgrade } from "../src/shared/conversion";
+import { trackConversion } from "../src/shared/conversion";
 import { presets, simulatePurchase } from "../src/shared/presets";
 
 describe("Approval simulations and native plans", () => {
@@ -34,30 +34,20 @@ describe("Approval simulations and native plans", () => {
     }
   );
 
-  it("sends one beacon per action and stops the delegated upgrade handler", async () => {
+  it("sends one beacon for a sample run", async () => {
     const send = vi.fn((_url: string, _body: Blob) => true);
-    const stopPropagation = vi.fn();
     trackConversion("sample_run", "equipment", "/", send);
-    trackUpgrade({ stopPropagation }, "/item-view", send);
-    expect(stopPropagation).toHaveBeenCalledTimes(1);
-    expect(send).toHaveBeenCalledTimes(2);
-    const events = await Promise.all(send.mock.calls.map(async ([url, body]) => {
-      expect(url).toBe("https://ops.pistacks.com/v1/beacon");
-      return JSON.parse(await body.text());
-    }));
-    expect(events).toEqual([
-      expect.objectContaining({ stage: "sample_run", context: "equipment" }),
-      { app: "clearapprove-monday", kind: "funnel", route: "/item-view", stage: "upgrade_click", context: "post-approval-result" },
-    ]);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(await send.mock.calls[0][1].text())).toMatchObject({ stage: "sample_run", context: "equipment" });
   });
 
   it("falls back once when the browser declines a beacon", () => {
     const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
     try {
-      trackUpgrade({ stopPropagation: vi.fn() }, "/", () => false);
+      trackConversion("sample_run", "equipment", "/", () => false);
       expect(spy).toHaveBeenCalledTimes(1);
       expect(spy).toHaveBeenCalledWith("https://ops.pistacks.com/v1/beacon", expect.objectContaining({
-        method: "POST", keepalive: true, body: expect.stringContaining("upgrade_click"),
+        method: "POST", keepalive: true, body: expect.stringContaining("sample_run"),
       }));
     } finally {
       spy.mockRestore();

@@ -131,7 +131,7 @@ export function buildUpgradeMetadata(
 ): UpgradeMetadata {
   const config = resolveCheckoutConfig(origin);
   return {
-    guidance: "Rule-checking MCP calls are free. For more monday.com users or monthly AI tokens, review activation before opening a plan’s startUrl.",
+    guidance: "Rule-checking MCP calls are free. For more monday.com users or a higher monthly AI allowance, review activation before opening a plan’s startUrl.",
     activation: activationInstructions(env),
     pro: {
       name: "ClearApprove Pro",

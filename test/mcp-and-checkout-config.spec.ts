@@ -192,7 +192,7 @@ describe("Polar Checkout Config, MCP Discovery & Stateless POST /mcp", () => {
     expect(listRes.status).toBe(200);
     const listRaw = await listRes.text();
     for (const banned of [
-      "deterministic",
+      "deterministic", "AI tokens", "Workers AI", "synthetic", "fictitious",
       "zero-eval",
       "RuleSetAST",
       "workbench",
@@ -504,7 +504,7 @@ describe("Polar Checkout Config, MCP Discovery & Stateless POST /mcp", () => {
         kind: "funnel",
         stage: "mcp_call",
         route: "/mcp",
-        context: "tool:compile_approval_rule",
+        context: "tool:compile_approval_rule", toolName: "compile_approval_rule",
       });
     } finally {
       fetchSpy.mockRestore();
@@ -535,7 +535,7 @@ it.each(["initialize", "tools/list"])("exposes workspace allowances separately f
   } } });
 });
 
-it("does not count discovery or schema-invalid arguments as tool runs", async () => {
+it("does not count GET discovery or schema-invalid arguments as tool runs", async () => {
   const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("ok"));
   try {
     const url = "https://clearapprove.pistacks.com/mcp";
@@ -547,7 +547,7 @@ it("does not count discovery or schema-invalid arguments as tool runs", async ()
     } });
     const item = { itemId: "1", itemName: "Paper", amount: 12, department: "IT", vendorTier: "New" };
     for (const [method, name, args] of [
-      ["initialize"], ["tools/list"], ["notifications/initialized"], ["ping"],
+      ["notifications/initialized"], ["ping"],
       ["tools/call", "compile_approval_rule", { prompt: 42 }],
       ["tools/call", "evaluate_approval_routing", { items: [item, { ...item, amount: "12" }] }],
       ["tools/call", "compile_approval_rule", { sampleItems: "invalid" }],
@@ -573,14 +573,15 @@ it("does not count discovery or schema-invalid arguments as tool runs", async ()
 const navigation = {
   "x-ops-telemetry-test": "1", "User-Agent": "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Safari/605.1.15",
   "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document", "Sec-Fetch-User": "?1",
-  "Sec-Fetch-Site": "cross-site", Accept: "text/html",
+  "Sec-Fetch-Site": "same-origin", "CF-Connecting-IP": "192.0.2.42", Accept: "text/html",
 };
 
 it("redirects without counting or setting cookies for inactive, automated or speculative visits", async () => {
   const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("ok"));
   try {
     for (const [name, value] of [
-      ["HEAD", ""], ["Sec-Fetch-User", ""], ["Sec-Fetch-User", "?0"], ["Sec-Fetch-Site", "unknown"],
+      ["CF-Connecting-IP", ""], ["Referer", "https://example.org/"],
+      ["Sec-Fetch-Site", "none"], ["Sec-Fetch-Site", "cross-site"], ["Sec-Fetch-Site", "same-site"], ["HEAD", ""], ["Sec-Fetch-User", ""], ["Sec-Fetch-User", "?0"], ["Sec-Fetch-Site", "unknown"],
       ["Sec-Fetch-Mode", "cors"], ["Sec-Fetch-Dest", "iframe"], ["Sec-Purpose", "prefetch"],
       ["Purpose", "prerender"], ["X-Moz", "prefetch"], ["User-Agent", "Mozilla/5.0 Googlebot"],
       ["User-Agent", "curl/8"], ["x-pistack-internal", "1"],
@@ -601,7 +602,7 @@ it("redirects without counting or setting cookies for inactive, automated or spe
 it("deduplicates across plans and aliases for 30 seconds and scrubs both referrer copies", async () => {
   const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("ok"));
   try {
-    const headers = { ...navigation, Referer: "https://user:pass@example.org/pricing?private=1#fragment" };
+    const headers = { ...navigation, Referer: "https://user:pass@clearapprove.pistacks.com/pricing?private=1#fragment" };
     const first = await callWorker(new Request(PRO, { headers }));
     const cookie = first.headers.get("Set-Cookie");
     expect(cookie).toBe("__Host-clearapprove_checkout=1; Path=/; Max-Age=30; HttpOnly; Secure; SameSite=Lax");
@@ -614,9 +615,9 @@ it("deduplicates across plans and aliases for 30 seconds and scrubs both referre
     }
     expect(spy).toHaveBeenCalledTimes(1);
     const init = spy.mock.calls[0][1];
-    expect(new Headers(init?.headers).get("Referer")).toBe("https://example.org/pricing");
+    expect(new Headers(init?.headers).get("Referer")).toBe("https://clearapprove.pistacks.com/pricing");
     expect(JSON.parse(String(init?.body))).toMatchObject({
-      stage: "upgrade_click", route: "/checkout/pro", referrer: "https://example.org/pricing",
+      stage: "upgrade_click", ipHash: expect.stringMatching(/^[0-9a-f]{16}$/), route: "/checkout/pro", referrer: "https://clearapprove.pistacks.com/pricing",
     });
     await callWorker(new Request(PRO, { headers: { ...headers, Referer: "invalid?private=1" } }));
     const next = spy.mock.calls[1][1];
@@ -770,4 +771,48 @@ describe("Procurement policy validation", () => {
       repairHint: { rule: "MCP_CONTENT_TYPE" }, _meta: { upgrade: expect.any(Object) },
     } } });
   });
+});
+
+it.each([
+  ["initialize", "Claude Desktop", "cursor/1", "claude-desktop"],
+  ["tools/list", "private@example.org", "Codex/2", "codex"],
+  ["tools/list", "private@example.org", "private@example.org", "unknown"],
+  ["tools/call", "", "Cursor/1.2 private@example.org", "cursor"],
+])("attributes %s using only known client labels (%s)", async (method, name, ua, client) => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("ok"));
+  try {
+    const params = { clientInfo: { name }, name: "evaluate_approval_routing", arguments: {
+      prompt: SPEC_POLICY_PROMPT, item: { itemId: "1001", itemName: "Paper", amount: 12, department: "IT", vendorTier: "New" },
+    } };
+    await callWorker(new Request("https://clearapprove.pistacks.com/mcp", {
+      method: "POST", headers: { "x-ops-telemetry-test": "1", "Content-Type": "application/json",
+        "User-Agent": ua, Referer: "https://example.org/private" },
+      body: JSON.stringify({ jsonrpc: "2.0", method, params, id: 2 }),
+    }));
+    expect(spy).toHaveBeenCalledTimes(1);
+    const init = spy.mock.calls[0][1];
+    expect(JSON.parse(String(init?.body))).toMatchObject({
+      stage: "mcp_call", toolName: method === "tools/call" ? params.name : method, client, clientInfo: { name: client },
+    });
+    expect(JSON.stringify(init)).not.toMatch(/private|Paper|Finance Lead|1\.2/);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it.each(["iframe", "document"])("counts activated same-origin result pricing in a %s", async dest => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("ok"));
+  try {
+    for (const site of ["none", "same-origin"]) {
+      await callWorker(new Request("https://clearapprove.pistacks.com/monday-pricing", {
+        headers: { ...navigation, "Sec-Fetch-Dest": dest, "Sec-Fetch-Site": site, Referer: "https://clearapprove.pistacks.com/item-view" },
+      }));
+    }
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(spy.mock.calls[0][1]?.body))).toMatchObject({
+      stage: "upgrade_click", route: "/item-view", context: "post-approval-result", ipHash: expect.stringMatching(/^[a-f0-9]{16}$/),
+    });
+  } finally {
+    spy.mockRestore();
+  }
 });

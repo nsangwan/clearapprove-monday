@@ -266,7 +266,7 @@ export function buildMcpServerCard(
       activation: upgrade.activation,
       limits,
       freeTier:
-        "Free Starter ($0/mo) with unlimited rule-building & evaluation MCP calls + 25,000 monthly Workers AI tokens",
+        "Free Starter ($0/mo) with unlimited rule-building & evaluation MCP calls for up to 3 users",
       proPlan: "ClearApprove Pro ($19/mo)",
       proCheckoutUrl: upgrade.pro.checkoutUrl,
       enterprisePlan: "ClearApprove Enterprise ($79/mo)",
@@ -308,6 +308,19 @@ export function handleMcpGetDiscovery(origin = CLEARAPPROVE_BASE_URL, env?: Pola
     serverCardUrl: `${origin}/.well-known/mcp/server-card.json`,
     tools: MCP_TOOLS_CATALOG,
   });
+}
+
+// Only emit client families recognized by Ops, never arbitrary names or UA strings.
+const clients = new Set([
+  "claude", "claude-ai", "claude-desktop", "claude-code", "claude-vscode",
+  "chatgpt", "codex", "codex-mcp-client", "cursor", "vscode", "cline", "windsurf",
+  "gemini-cli", "mcp-inspector", "inspector", "mcp-remote",
+]);
+
+function clientLabel(value: unknown) {
+  if (typeof value !== "string") return;
+  const name = value.trim().toLowerCase().split("/", 1)[0].replace(/[ _]+/g, "-");
+  if (clients.has(name)) return name;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -495,7 +508,36 @@ export async function handleMcpPostJsonRpc(
     );
   }
 
+  const params = isPlainObject(body.params) ? body.params : {};
+  const recordSuccess = (toolName: string, run?: Run) => {
+    if (typeof rpcId !== "string" && !Number.isFinite(rpcId)) return;
+    if (typeof rpcId === "string" && /^(?:probe|synthetic|smoke|healthcheck)(?:[-_:]|$)/i.test(rpcId)) return;
+    for (const meta of [body._meta, params._meta]) {
+      if (isPlainObject(meta) && ["probe", "synthetic", "internal"].some(key =>
+        meta[key] === true || meta[key] === 1 || meta[key] === "1" || meta[key] === "true"
+      )) return;
+    }
+    if (run && !/^(?:sample|demo|qa|preview|internal)(?:[-_:]|$)/i.test(String(rpcId)) &&
+        ![body._meta, params._meta].some(meta => isPlainObject(meta) &&
+          ["sample", "demo", "qa", "preview"].some(key => meta[key]))) {
+      capture(ctx, request, env?.OPS_EVAL_INGEST_TOKEN, run);
+    }
+    const info = isPlainObject(params.clientInfo) ? params.clientInfo : {};
+    const client = clientLabel(info.name) ?? clientLabel(request.headers.get("user-agent")) ?? "unknown";
+    emitOps(ctx, request, {
+      app: OPS_APP,
+      kind: "funnel",
+      stage: "mcp_call",
+      route: "/mcp",
+      toolName,
+      client,
+      clientInfo: { name: client },
+      context: `tool:${toolName}`,
+    });
+  };
+
   if (method === "initialize") {
+    recordSuccess(method);
     return mcpJsonResponse({
       jsonrpc: "2.0",
       id: rpcId,
@@ -533,6 +575,7 @@ export async function handleMcpPostJsonRpc(
   }
 
   if (method === "tools/list") {
+    recordSuccess(method);
     return mcpJsonResponse({
       jsonrpc: "2.0",
       id: rpcId,
@@ -544,7 +587,6 @@ export async function handleMcpPostJsonRpc(
   }
 
   if (method === "tools/call") {
-    const params = isPlainObject(body.params) ? body.params : {};
     const toolName = typeof params.name === "string" ? params.name.trim() : "";
     const args = isPlainObject(params.arguments) ? params.arguments : {};
 
@@ -583,28 +625,6 @@ export async function handleMcpPostJsonRpc(
         },
       });
     }
-
-    const recordSuccess = (run?: Run) => {
-      if (typeof rpcId !== "string" && !Number.isFinite(rpcId)) return;
-      if (typeof rpcId === "string" && /^(?:probe|synthetic|smoke|healthcheck)(?:[-_:]|$)/i.test(rpcId)) return;
-      for (const meta of [body._meta, params._meta]) {
-        if (isPlainObject(meta) && ["probe", "synthetic", "internal"].some(key =>
-          meta[key] === true || meta[key] === 1 || meta[key] === "1" || meta[key] === "true"
-        )) return;
-      }
-      if (run && !/^(?:sample|demo|qa|preview|internal)(?:[-_:]|$)/i.test(String(rpcId)) &&
-          ![body._meta, params._meta].some(meta => isPlainObject(meta) &&
-            ["sample", "demo", "qa", "preview"].some(key => meta[key]))) {
-        capture(ctx, request, env?.OPS_EVAL_INGEST_TOKEN, run);
-      }
-      emitOps(ctx, request, {
-        app: OPS_APP,
-        kind: "funnel",
-        stage: "mcp_call",
-        route: "/mcp",
-        context: `tool:${toolName}`,
-      });
-    };
 
     if (toolName === "compile_approval_rule") {
       const prompt = typeof args.prompt === "string" ? args.prompt.trim() : "";
@@ -739,7 +759,7 @@ export async function handleMcpPostJsonRpc(
 
       const proofTable = dryRunRuleAST(validation.ast, sampleItems);
       const changedCount = proofTable.filter((row) => row.changed).length;
-      recordSuccess(args.sampleItems ? { action: "compile_approval_rule", items: sampleItems, changed: changedCount } : undefined);
+      recordSuccess(toolName, args.sampleItems ? { action: "compile_approval_rule", items: sampleItems, changed: changedCount } : undefined);
       const structuredContent = {
         ast: validation.ast,
         validationPassed: true,
@@ -918,7 +938,7 @@ export async function handleMcpPostJsonRpc(
 
         const evaluated = evaluateRuleAST(validatedAst, check.item);
         const stagesSummary = summarizeStages(evaluated.outcome.mode, evaluated.outcome.stages);
-        recordSuccess({ action: "evaluate_approval_routing", items: [check.item], stages: evaluated.outcome.stages.length });
+        recordSuccess(toolName, { action: "evaluate_approval_routing", items: [check.item], stages: evaluated.outcome.stages.length });
         const structuredContent = {
           ruleSource,
           validationPassed: true,
@@ -1000,7 +1020,7 @@ export async function handleMcpPostJsonRpc(
       }
 
       const proofTable = dryRunRuleAST(validatedAst, normalizedItems);
-      recordSuccess({ action: "evaluate_approval_routing", items: normalizedItems,
+      recordSuccess(toolName, { action: "evaluate_approval_routing", items: normalizedItems,
         changed: proofTable.filter(row => row.changed).length });
       const structuredContent = {
         ruleSource,

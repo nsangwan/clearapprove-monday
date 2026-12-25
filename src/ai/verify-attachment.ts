@@ -464,7 +464,7 @@ export function answerDocumentQuestionDeterministically(
     return `Direct Document Excerpt: ${matchingLines.slice(0, 2).join(" | ")} (Cross-check status: ${crossCheck.overallSeverity.toUpperCase()}).`;
   }
 
-  return `Document Co-Pilot Summary: Counterparty is ${crossCheck.extracted.counterparty ?? "unspecified"}, stated total is ${
+  return `Document summary: Counterparty is ${crossCheck.extracted.counterparty ?? "unspecified"}, stated total is ${
     crossCheck.extracted.totalAmountCents !== null
       ? formatMoneyCents(
           crossCheck.extracted.totalAmountCents,

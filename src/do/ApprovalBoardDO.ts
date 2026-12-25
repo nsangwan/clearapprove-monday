@@ -644,7 +644,7 @@ export class ApprovalBoardDO extends DurableObject<Env> {
     if (ledger.quotaExceeded || ledger.totalTokens + addTotal > ledger.monthlyLimit) {
       throw new ApprovalWorkflowError(
         "AI_TOKEN_QUOTA_EXCEEDED",
-        `Account ${params.accountId} has reached its ${ledger.monthlyLimit.toLocaleString("en-US")} monthly AI token cap for ${monthKey}. Deterministic Rule AST evaluation and penny cross-checks remain active at zero token cost.`,
+        `The monthly AI allowance for ${monthKey} has been reached. Approval rules and amount checks remain available.`,
         429
       );
     }
@@ -1617,7 +1617,7 @@ export class ApprovalBoardDO extends DurableObject<Env> {
     if (params.enforceHardAiQuotaOnQuestion && params.question && ledgerBefore.quotaExceeded) {
       throw new ApprovalWorkflowError(
         "AI_TOKEN_QUOTA_EXCEEDED",
-        `Monthly AI Co-Pilot token quota (${ledgerBefore.monthlyLimit.toLocaleString("en-US")} tokens) is exhausted for ${ledgerBefore.monthKey}. Upgrade your monday.com plan or wait for monthly reset; deterministic penny & date cross-checks remain unlimited.`,
+        `The document Q&A allowance for ${ledgerBefore.monthKey} has been reached. Upgrade your monday.com plan or wait for the monthly reset. Amount and date checks remain unlimited.`,
         429
       );
     }

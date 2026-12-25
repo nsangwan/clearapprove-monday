@@ -181,7 +181,7 @@ describe("Attachment-vs-Board Cross-Check Verifier, Penny Math & Monthly Token Q
           monthKey: "2026-12",
         })
       )
-    ).rejects.toThrow(/monthly AI token cap/i);
+    ).rejects.toThrow(/monthly AI allowance/i);
 
     // Exhaust exactly to 500 and verify hard Co-Pilot quota enforcement vs unlimited deterministic fallback
     await unwrapDoRpc(
