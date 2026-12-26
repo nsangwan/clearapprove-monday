@@ -152,6 +152,8 @@ export interface WorkspaceApprovalItem {
   stages: WorkspaceStage[];
   activeRevisionNumber: number;
   latestRevisionId: string | null;
+  latestDocumentTotalCents?: number | null;
+  latestDocumentCurrency?: string | null;
   findings: PacketCrossCheckFinding[];
   overallSeverity: DiscrepancySeverity;
   latestDiff: RevisionDiffSummary | null;
@@ -224,8 +226,10 @@ export interface CurrencyRollup {
   currency: string;
   itemCount: number;
   totalRequestedCents: number;
+  totalRevisedExposureCents: number;
   totalBudgetCents: number;
   netVarianceCents: number;
+  revisedNetVarianceCents: number;
   blockedCount: number;
   warningCount: number;
 }

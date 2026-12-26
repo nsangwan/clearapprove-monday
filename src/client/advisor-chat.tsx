@@ -383,10 +383,10 @@ function WorkspaceAdvisorApp(props: {
                 {r.currency} Rollup ({r.itemCount} items)
               </span>
               <span className="meta-tile__val">
-                {formatMinorUnits(r.totalRequestedCents, r.currency)}
+                {formatMinorUnits(r.totalRevisedExposureCents, r.currency)}
               </span>
               <span className="field-hint">
-                Budget: {formatMinorUnits(r.totalBudgetCents, r.currency)} · Blocked: {r.blockedCount}
+                Orig: {formatMinorUnits(r.totalRequestedCents, r.currency)} · Budget: {formatMinorUnits(r.totalBudgetCents, r.currency)} · Rev Var: {formatMinorUnits(r.revisedNetVarianceCents, r.currency, { signed: true })} · Blocked: {r.blockedCount}
               </span>
             </div>
           ))}
@@ -445,6 +445,13 @@ function WorkspaceAdvisorApp(props: {
               download
             >
               Safe Audit Log (.csv)
+            </a>
+            <a
+              className="btn"
+              href={`/api/workspace/${encodeURIComponent(session.workspaceId)}/export/canonical-audit.json`}
+              download
+            >
+              Canonical Audit JSON (.json)
             </a>
           </div>
         </div>

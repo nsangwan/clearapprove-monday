@@ -28,8 +28,9 @@ export function buildAuditEvidenceReportHtml(params: {
         <td><strong>${esc(r.currency)}</strong></td>
         <td class="num">${r.itemCount}</td>
         <td class="num">${esc(formatMinorUnits(r.totalRequestedCents, r.currency))}</td>
+        <td class="num">${esc(formatMinorUnits(r.totalRevisedExposureCents, r.currency))}</td>
         <td class="num">${esc(formatMinorUnits(r.totalBudgetCents, r.currency))}</td>
-        <td class="num">${esc(formatMinorUnits(r.netVarianceCents, r.currency, { signed: true }))}</td>
+        <td class="num">${esc(formatMinorUnits(r.revisedNetVarianceCents, r.currency, { signed: true }))}</td>
         <td class="num">${r.blockedCount}</td>
       </tr>`
     )
@@ -42,14 +43,21 @@ export function buildAuditEvidenceReportHtml(params: {
         item.budgetCents !== null
           ? formatMinorUnits(item.budgetCents, item.currency)
           : "N/A";
+      const latestQuote =
+        typeof item.latestDocumentTotalCents === "number"
+          ? formatMinorUnits(item.latestDocumentTotalCents, item.latestDocumentCurrency ?? item.currency)
+          : "No quote attached";
       const topFinding =
-        item.findings.find((f) => f.code !== "ALL_CHECKS_MATCHED")?.headline ??
-        "All checks matched";
+        item.activeRevisionNumber === 0 && item.overallSeverity === "matched"
+          ? "Within budget — awaiting vendor quote/SOW attachment"
+          : item.findings.find((f) => f.code !== "ALL_CHECKS_MATCHED")?.headline ??
+            "Verified match against attached document";
       return `
       <tr>
         <td><strong>${esc(item.itemId)}</strong></td>
         <td>${esc(item.itemName)}<br><small>${esc(item.vendor)} · ${esc(item.department)}</small></td>
         <td class="num">${esc(req)}</td>
+        <td class="num">${esc(latestQuote)}</td>
         <td class="num">${esc(bud)}</td>
         <td><span class="pill pill--${esc(item.overallSeverity)}">${esc(item.overallStatus.replace(/_/g, " "))}</span></td>
         <td>${esc(topFinding)}</td>
@@ -151,9 +159,9 @@ export function buildAuditEvidenceReportHtml(params: {
       <h2>1. Currency-Separated Financial Summary</h2>
       <table>
         <thead>
-          <tr><th>Currency</th><th class="num">Items</th><th class="num">Total Requested</th><th class="num">Total Budget</th><th class="num">Net Variance</th><th class="num">Blocked</th></tr>
+          <tr><th>Currency</th><th class="num">Items</th><th class="num">Original Requested</th><th class="num">Revised Quote Exposure</th><th class="num">Approved Budget</th><th class="num">Revised Net Variance</th><th class="num">Blocked</th></tr>
         </thead>
-        <tbody>${rollupRows || `<tr><td colspan="6">No items recorded.</td></tr>`}</tbody>
+        <tbody>${rollupRows || `<tr><td colspan="7">No items recorded.</td></tr>`}</tbody>
       </table>
     </section>
 
@@ -161,9 +169,9 @@ export function buildAuditEvidenceReportHtml(params: {
       <h2>2. Approval Decision &amp; Cross-Check Matrix</h2>
       <table>
         <thead>
-          <tr><th>Item ID</th><th>Request &amp; Vendor</th><th class="num">Requested</th><th class="num">Budget</th><th>Status</th><th>Primary Finding</th></tr>
+          <tr><th>Item ID</th><th>Request &amp; Vendor</th><th class="num">Register Request</th><th class="num">Latest Quote</th><th class="num">Budget</th><th>Status</th><th>Primary Finding</th></tr>
         </thead>
-        <tbody>${itemRows || `<tr><td colspan="6">No approval items recorded.</td></tr>`}</tbody>
+        <tbody>${itemRows || `<tr><td colspan="7">No approval items recorded.</td></tr>`}</tbody>
       </table>
     </section>
 

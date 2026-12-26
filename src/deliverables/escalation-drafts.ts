@@ -35,14 +35,28 @@ export function buildEscalationDraftsMarkdown(state: WorkspaceSummaryState): str
           ? formatMinorUnits(item.budgetCents, item.currency)
           : "Not specified";
       const activeStage = item.stages.find((s) => s.status === "active");
-      const recipients = activeStage
-        ? activeStage.requiredApprovers.join(", ")
-        : "CFO / VP Legal";
+      const escalationStages = item.stages.filter((s) => /escalation/i.test(s.name));
+      const recipientSet = new Set<string>([
+        ...(activeStage ? activeStage.requiredApprovers : []),
+        ...escalationStages.flatMap((s) => s.requiredApprovers),
+      ]);
+      const recipients =
+        recipientSet.size > 0 ? Array.from(recipientSet).join(", ") : "CFO / VP Legal";
 
       const isBlocked = item.overallSeverity === "blocked_warning";
+      const isOnlyMissingPo =
+        !isBlocked &&
+        item.findings.every((f) => f.code === "PO_MISSING" || f.code === "ALL_CHECKS_MATCHED");
       const subjectPrefix = isBlocked
         ? "[ACTION REQUIRED — Escalation]"
-        : "[Clarification Requested]";
+        : isOnlyMissingPo
+          ? "[PO Required Before Approval]"
+          : "[Clarification Requested]";
+
+      const quoteLine =
+        typeof item.latestDocumentTotalCents === "number"
+          ? `- **Latest Attached Quote Total:** ${formatMinorUnits(item.latestDocumentTotalCents, item.latestDocumentCurrency ?? item.currency)}`
+          : `- **Latest Attached Quote Total:** No vendor quote attached yet`;
 
       lines.push(
         `---`,
@@ -57,6 +71,7 @@ export function buildEscalationDraftsMarkdown(state: WorkspaceSummaryState): str
         `Approval request **${item.itemId} (${item.itemName})** from **${item.vendor}** (${item.department}, ${item.vendorTier} vendor) has been flagged prior to sign-off:`,
         ``,
         `- **Register Requested Amount:** ${reqFmt}`,
+        quoteLine,
         `- **Approved Budget:** ${budFmt}`,
         `- **Purchase Order:** ${item.poNumber ?? "Missing / not provided"}`,
         `- **Target Due Date:** ${item.dueDate || "Not specified"}`,
@@ -81,7 +96,9 @@ export function buildEscalationDraftsMarkdown(state: WorkspaceSummaryState): str
         `### Requested Next Step`,
         isBlocked
           ? `Please confirm whether we should (a) hold approval and request a revised vendor quote aligned with ${budFmt}, or (b) record an executive budget exception with updated sign-off.`
-          : `Please clarify the flagged schedule/clause items above so we can clear ${activeStage?.name ?? "the active stage"} without delaying delivery.`,
+          : isOnlyMissingPo
+            ? `Please supply the approved Purchase Order number or a documented PO waiver for ${item.itemId} so we can clear ${activeStage?.name ?? "the active stage"} on schedule.`
+            : `Please clarify the flagged schedule/clause items above so we can clear ${activeStage?.name ?? "the active stage"} without delaying delivery.`,
         ``,
         `Best regards,  `,
         `Procurement & Finance Operations`,

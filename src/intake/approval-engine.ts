@@ -179,18 +179,30 @@ export function computeCurrencyRollups(items: WorkspaceApprovalItem[]): Currency
         currency: ccy,
         itemCount: 0,
         totalRequestedCents: 0,
+        totalRevisedExposureCents: 0,
         totalBudgetCents: 0,
         netVarianceCents: 0,
+        revisedNetVarianceCents: 0,
         blockedCount: 0,
         warningCount: 0,
       };
       byCcy.set(ccy, r);
     }
+    const useLatestQuote =
+      typeof item.latestDocumentTotalCents === "number" &&
+      (!item.latestDocumentCurrency ||
+        item.latestDocumentCurrency.toUpperCase() === ccy);
+    const revisedCents = useLatestQuote
+      ? item.latestDocumentTotalCents!
+      : item.requestedCents;
+
     r.itemCount++;
     r.totalRequestedCents += item.requestedCents;
+    r.totalRevisedExposureCents += revisedCents;
     if (item.budgetCents !== null) {
       r.totalBudgetCents += item.budgetCents;
       r.netVarianceCents += item.requestedCents - item.budgetCents;
+      r.revisedNetVarianceCents += revisedCents - item.budgetCents;
     }
     if (item.overallSeverity === "blocked_warning") r.blockedCount++;
     else if (item.overallSeverity === "warning") r.warningCount++;
@@ -342,6 +354,8 @@ export function buildSampleWorkspacePacket(nowIso: string): {
       stages,
       activeRevisionNumber: 1,
       latestRevisionId: `rev-${r.itemId}-1`,
+      latestDocumentTotalCents: extracted.totalAmountCents,
+      latestDocumentCurrency: extracted.currency,
       findings: checked.findings,
       overallSeverity: checked.overallSeverity,
       latestDiff: null,
