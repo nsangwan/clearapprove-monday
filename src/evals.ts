@@ -1,3 +1,4 @@
+import { buildUpgradeMetadata } from "./polar";
 import { allowsTelemetry, OPS_APP } from "./opsTelemetry";
 import { readBody } from "./readBody";
 
@@ -9,8 +10,12 @@ function post(token: string, endpoint: "price-feedback" | "real-runs", body: str
   });
 }
 
-export async function priceFeedback(request: Request, token?: string) {
-  const reply = (status: number) => Response.json({ ok: status === 202 }, { status });
+export async function priceFeedback(request: Request, env: Env) {
+  const token = env.OPS_EVAL_INGEST_TOKEN;
+  const reply = (status: number) => Response.json({
+    ok: status === 202,
+    ...(status === 429 ? { upgrade: buildUpgradeMetadata(env) } : {}),
+  }, { status });
   if (request.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } });
   const origin = request.headers.get("Origin");
   if (origin && origin !== new URL(request.url).origin) return reply(403);

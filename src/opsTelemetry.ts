@@ -263,14 +263,14 @@ export function trackCheckout(ctx: ExecutionContext, request: Request, route: "/
 }
 
 // A verified payment is a conversion even though Polar sends it server-side.
-export async function reportPaidCheckout(tier: "pro" | "enterprise", idempotencyKey: string) {
+export async function reportPaidCheckout(tier: "pro" | "enterprise", idempotencyKey: string, orderDigest: string, totalAmountCents: number) {
   const response = await fetchWithoutRedirect("https://ops.pistacks.com/v1/event", {
     method: "POST",
     headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
     signal: AbortSignal.timeout(5000),
     body: JSON.stringify({
       app: OPS_APP, kind: "funnel", stage: "checkout_paid", route: "/api/webhooks/polar",
-      context: tier, isBot: false,
+      context: tier, isBot: false, paid: true, order_id: orderDigest, totalAmountCents,
     }),
   });
   void response.body?.cancel().catch(() => {});

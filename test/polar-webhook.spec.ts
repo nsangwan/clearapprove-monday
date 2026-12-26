@@ -300,6 +300,7 @@ it.each(["subscription_create", undefined])("reports each initial checkout once 
       expect(JSON.parse(String(init?.body))).toEqual({
         app: "clearapprove-monday", kind: "funnel", stage: "checkout_paid",
         route: "/api/webhooks/polar", context: "pro", isBot: false,
+        paid: true, order_id: await sha256Hex(paid.id), totalAmountCents: 1900,
       });
     }
   } finally {
@@ -314,4 +315,71 @@ it("does not queue payment telemetry from a preview hostname", async () => {
   });
   expect(response.status).toBe(200);
   expect(await runDurableObjectAlarm(env.POLAR_PURCHASES.getByName(`payment:${data.id}`))).toBe(false);
+});
+
+function checkoutOrder() {
+  return { ...order, paid: true, status: "paid", total_amount: 1900, billing_reason: "purchase" };
+}
+
+it("rejects non-live and invalid paid evidence before scheduling", async () => {
+  const payment = env.POLAR_PURCHASES.getByName(`payment:${order.id}`);
+  for (const change of [
+    { metadata: { totalAmountCents: 0 } }, { paid: "true" }, { paid: false }, { order_id: "other" }, { total_amount: "1900" },
+    { total_amount: -1 }, { total_amount: 0.5 }, { total_amount: Number.MAX_SAFE_INTEGER + 1 },
+    { total_amount: undefined }, { subtotal_amount: 1900, discount_amount: 1900 },
+    { discount: { basis_points: 10000 } }, { metadata: { isInternal: true } },
+    { checkout: { metadata: { environment: "sandbox" } } }, { is_test: true },
+    { customer: { metadata: { source: "preview-build" } } }, { livemode: false },
+  ]) await event("order.paid", { ...checkoutOrder(), ...change });
+  const body = JSON.stringify({ type: "order.paid", data: checkoutOrder() });
+  await send(body, { endpoint: url + "?synthetic=1" });
+  await send(JSON.stringify({ type: "order.paid", metadata: { synthetic: true }, data: checkoutOrder() }));
+  expect(await runDurableObjectAlarm(payment)).toBe(false);
+});
+
+it("discards tier-only alarms without reporting", async () => {
+  const payment = env.POLAR_PURCHASES.getByName(`payment:${order.id}`);
+  await runInDurableObject(payment, async (_, ctx) => {
+    await ctx.storage.put("payment", "pro");
+    await ctx.storage.setAlarm(Date.now() + 60000);
+  });
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  try {
+    expect(await runDurableObjectAlarm(payment)).toBe(true);
+    expect(await runDurableObjectAlarm(payment)).toBe(false);
+    expect(spy).not.toHaveBeenCalled();
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it.each(["order.refunded", "subscription.revoked"])("cancels queued retries after %s despite replay", async type => {
+  const paid = { ...checkoutOrder(), subscription_id: sub.id, product_id: sub.product_id };
+  const payment = env.POLAR_PURCHASES.getByName(`payment:${order.id}`);
+  const spy = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+  try {
+    await event("order.paid", paid);
+    expect(await runDurableObjectAlarm(payment)).toBe(true);
+    await event(type, type === "order.refunded" ? paid : sub);
+    await event("order.paid", paid);
+    expect(await runDurableObjectAlarm(payment)).toBe(false);
+    expect(spy).toHaveBeenCalledTimes(1);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it("rechecks revocation when the subscription arrived before its order", async () => {
+  await event("subscription.active", sub);
+  await event("order.paid", { ...checkoutOrder(), subscription_id: sub.id, product_id: sub.product_id });
+  await event("subscription.revoked", sub);
+  const payment = env.POLAR_PURCHASES.getByName(`payment:${order.id}`);
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  try {
+    expect(await runDurableObjectAlarm(payment)).toBe(true);
+    expect(await runDurableObjectAlarm(payment)).toBe(false);
+    expect(spy).not.toHaveBeenCalled();
+  } finally {
+    spy.mockRestore();
+  }
 });

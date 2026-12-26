@@ -44,6 +44,7 @@ export interface CheckoutConfigResponse {
 export interface UpgradeMetadata {
   guidance: string;
   activation: string;
+  recovery: { guidance: string; contactUrl: string };
   pro: {
     name: string;
     price: string;
@@ -133,6 +134,10 @@ export function buildUpgradeMetadata(
   return {
     guidance: `MCP calls are free. For more monday.com users or a higher monthly AI allowance, review activation and check out with Polar: Pro $19/mo ${config.checkout.pro} or Enterprise $79/mo ${config.checkout.enterprise}. Request a Wise B2B invoice: ${config.checkout.wiseB2b}`,
     activation: activationInstructions(env),
+    recovery: {
+      guidance: "Already paid? Reload your board. If access is missing, send support your Polar receipt and monday.com account ID.",
+      contactUrl: `mailto:${SUPPORT_EMAIL}?subject=ClearApprove%20receipt%20and%20access`,
+    },
     pro: {
       name: "ClearApprove Pro",
       price: "$19/mo",

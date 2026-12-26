@@ -1,6 +1,6 @@
 import { readBody } from "./readBody";
 import { sha256Hex } from "./audit/hash-chain";
-import { isProductionRequest, reportPaidCheckout } from "./opsTelemetry";
+import { allowsTelemetry, reportPaidCheckout } from "./opsTelemetry";
 import { DurableObject } from "cloudflare:workers";
 import { DEFAULT_POLAR_ENTERPRISE_CHECKOUT_URL, DEFAULT_POLAR_PRO_CHECKOUT_URL } from "./polar";
 
@@ -128,6 +128,42 @@ function lifecycle(type: string, data: Fields): Pick<Entitlement, "state" | "exp
   return { state: active ? "active" : "suspended", expiresAt: null };
 }
 
+type Payment = {
+  paid: true;
+  tier: Entitlement["tier"];
+  orderDigest: string;
+  totalAmountCents: number;
+  purchaseObjectId: string;
+};
+
+function positiveCents(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+function productionPayment(request: Request, event: Fields, data: Fields) {
+  const url = new URL(request.url);
+  if (url.protocol !== "https:" || !allowsTelemetry(request)) return false;
+  const flagged = (value: unknown) => ![false, 0, "false", "0"].some(off => off === value);
+  const marker = /^(?:is_?)?(?:sandbox|test|testing|synthetic|internal|preview|smoke|probe|mock|staging|qa)(?:_?mode)?$/i;
+  for (const [name, value] of [...url.searchParams, ...request.headers]) {
+    if (marker.test(name.replace(/^x-(?:pistack-)?/i, "")) && flagged(value)) return false;
+  }
+  for (const scope of [event, data, fields(data.checkout), fields(data.subscription), fields(data.customer)]) {
+    for (const record of [scope, fields(scope.metadata)]) {
+      for (const [name, value] of Object.entries(record)) {
+        if (marker.test(name) && flagged(value)) return false;
+        if ((name === "order_id" || name === "orderId") && value !== data.id) return false;
+        if (/^(?:total_?)?amount_?cents$/i.test(name) && !positiveCents(value)) return false;
+        if (/^(?:live|live_?mode|is_?live|paid)$/i.test(name) &&
+            value !== true && value !== 1 && value !== "true" && value !== "1") return false;
+        if (/^(?:source|environment|mode)$/i.test(name) && typeof value === "string" &&
+            /(?:^|[^a-z0-9])(sandbox|test|testing|qa|synthetic|internal|preview|smoke|mock|staging|local|dev|development)(?:$|[^a-z0-9])/i.test(value)) return false;
+      }
+    }
+  }
+  return true;
+}
+
 // One writer per order or subscription. KV alone cannot serialize concurrent deliveries.
 export class PolarPurchase extends DurableObject<Env> {
   // Account objects index purchase keys only. Check the authoritative purchase
@@ -155,30 +191,60 @@ export class PolarPurchase extends DurableObject<Env> {
   }
 
   async apply(change: Entitlement) {
-    return this.ctx.blockConcurrencyWhile(() =>
-      applyChange(this.ctx.storage, this.env.POLAR_ENTITLEMENTS, change, this.env.POLAR_PURCHASES)
-    );
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const ok = await applyChange(this.ctx.storage, this.env.POLAR_ENTITLEMENTS, change, this.env.POLAR_PURCHASES);
+      const current = await this.ctx.storage.get<Entitlement>("current");
+      return { ok, revoked: current?.state === "revoked", orderId: current?.orderId };
+    });
+  }
+
+  async isRevoked() {
+    const current = await this.ctx.storage.get<Entitlement>("current");
+    return !current || current.state === "revoked" ||
+      (current.expiresAt != null && current.expiresAt <= Date.now());
+  }
+
+  async cancelPayment() {
+    await this.ctx.storage.transaction(async tx => {
+      await tx.put("canceled", true);
+      await tx.delete("payment");
+      await tx.deleteAlarm();
+    });
   }
 
   // Use a separate object per order so reporting retries never replace a
   // subscription expiry alarm. Polar may redeliver with a new webhook ID.
-  async queuePayment(tier: Entitlement["tier"]) {
+  async queuePayment(payment: Payment) {
     await this.ctx.storage.transaction(async tx => {
-      if (await tx.get("reported") || await tx.getAlarm() !== null) return;
-      await tx.put("payment", tier);
+      if (await tx.get("reported") || await tx.get("canceled")) return;
+      if (await tx.getAlarm() !== null && typeof await tx.get("payment") !== "string") return;
+      await tx.put("payment", payment);
       await tx.setAlarm(Date.now() + 5000);
     });
   }
 
   async alarm() {
     await this.ctx.blockConcurrencyWhile(async () => {
-      const tier = await this.ctx.storage.get<Entitlement["tier"]>("payment");
-      if (tier) {
+      const payment = await this.ctx.storage.get<Payment | string>("payment");
+      if (payment !== undefined) {
+        // Old alarms stored only a tier. Never infer an amount from the plan.
+        if (!payment || typeof payment === "string" || payment.paid !== true ||
+            (payment.tier !== "pro" && payment.tier !== "enterprise") ||
+            !positiveCents(payment.totalAmountCents) || typeof payment.orderDigest !== "string" ||
+            !/^[a-f0-9]{64}$/.test(payment.orderDigest) || !payment.purchaseObjectId) {
+          await this.ctx.storage.delete("payment");
+          return;
+        }
         if (!await this.ctx.storage.get("reported")) {
           try {
+            const purchases = this.env.POLAR_PURCHASES;
+            if (await purchases.get(purchases.idFromString(payment.purchaseObjectId)).isRevoked()) {
+              await this.cancelPayment();
+              return;
+            }
             // The payment DO is unique per order and stable across retries and deployments.
             const key = await sha256Hex(`clearapprove-monday:checkout_paid:${this.ctx.id.toString()}`);
-            await reportPaidCheckout(tier, key);
+            await reportPaidCheckout(payment.tier, key, payment.orderDigest, payment.totalAmountCents);
           } catch {
             const attempts = (await this.ctx.storage.get<number>("attempts")) ?? 0;
             // Keep retrying through extended outages, capped at one attempt per hour.
@@ -304,7 +370,8 @@ export async function handlePolarWebhook(request: Request, env: Env) {
     const field = fields(data.custom_field_data).monday_account_id;
     const accountId = typeof field === "string" && /^[1-9]\d{0,19}$/.test(field.trim())
       ? field.trim() : undefined;
-    const ok = await env.POLAR_PURCHASES.getByName(key).apply({
+    const purchase = env.POLAR_PURCHASES.getByName(key);
+    const { ok, revoked, orderId } = await purchase.apply({
       ...plan, ...state, key, accountId, occurredAt, emailHash, subscriptionEvent: !order,
       delivery: `event:${request.headers.get("webhook-id")}`,
       customerId: identifier(data.customer_id ?? customer.id),
@@ -315,9 +382,18 @@ export async function handlePolarWebhook(request: Request, env: Env) {
     const initialCheckout = data.billing_reason == null
       ? !!identifier(data.checkout_id)
       : data.billing_reason === "purchase" || data.billing_reason === "subscription_create";
-    if (ok && isProductionRequest(request) && type === "order.paid" && data.paid === true && data.status === "paid" &&
-        typeof data.total_amount === "number" && data.total_amount > 0 && initialCheckout) {
-      await env.POLAR_PURCHASES.getByName(`payment:${id}`).queuePayment(plan.tier);
+    if (revoked) {
+      for (const canceled of new Set([orderId, order ? id : undefined])) {
+        if (canceled) await env.POLAR_PURCHASES.getByName(`payment:${canceled}`).cancelPayment();
+      }
+    } else if (ok && type === "order.paid" && data.paid === true && data.status === "paid" &&
+        initialCheckout && positiveCents(data.total_amount) && productionPayment(request, event, data) &&
+        !(positiveCents(data.subtotal_amount) && positiveCents(data.discount_amount) &&
+          data.discount_amount >= data.subtotal_amount) && fields(data.discount).basis_points !== 10000) {
+      await env.POLAR_PURCHASES.getByName(`payment:${id}`).queuePayment({
+        paid: true, tier: plan.tier, orderDigest: await sha256Hex(id), totalAmountCents: data.total_amount,
+        purchaseObjectId: purchase.id.toString(),
+      });
     }
     return reply(ok ? 200 : 503);
   } catch {

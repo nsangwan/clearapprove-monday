@@ -131,7 +131,7 @@ const router = {
     const url = new URL(request.url);
     const { pathname } = url;
 
-    if (pathname === "/api/price-feedback") return priceFeedback(request, env.OPS_EVAL_INGEST_TOKEN);
+    if (pathname === "/api/price-feedback") return priceFeedback(request, env);
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
@@ -195,7 +195,7 @@ const router = {
 
       if (!(await checkSessionIssuanceRateLimit(request, env))) {
         return jsonResponse(
-          { error: "Too many workspace sessions created recently. Please retry in a few minutes.", code: "RATE_LIMITED" },
+          { error: "Too many workspace sessions created recently. Please retry in a few minutes.", code: "RATE_LIMITED", upgrade: buildUpgradeMetadata(env) },
           429
         );
       }
@@ -371,9 +371,9 @@ const router = {
             headers: { ...htmlSecurityHeaders, "Cache-Control": "no-store" },
           });
         }
-        const checkout = /^\/(?:api\/)?checkout\/(pro|enterprise)$/.exec(pathname);
+        const checkout = /^\/(?:api\/)?checkout\/(pro|enterprise|polar|19|79)\/?$/.exec(pathname);
         if (checkout) {
-          const plan = checkout[1] === "pro" ? "pro" : "enterprise";
+          const plan = checkout[1] === "enterprise" || checkout[1] === "79" ? "enterprise" : "pro";
           const target = checkoutTarget(env, plan);
           if (!target) {
             const headers = { "Cache-Control": "no-store", Vary: "Accept" };

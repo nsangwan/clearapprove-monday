@@ -897,6 +897,7 @@ it("returns canonical Pro ($19/mo) and Enterprise ($79/mo) recovery links and up
       pricingUrl: string;
     };
   };
+  checkRecovery(body);
   expect(body.code).toBe("PLAN_SEAT_LIMIT_REACHED");
   expect(body.error).toContain("Pro ($19/mo");
   expect(body.error).toContain("Enterprise ($79/mo");
@@ -911,4 +912,48 @@ it("returns canonical Pro ($19/mo) and Enterprise ($79/mo) recovery links and up
   expect(body.upgrade?.enterprise.price).toBe("$79/mo");
   expect(body.upgrade?.wiseB2b.invoiceUrl).toBe(WISE_B2B_INVOICE_URL);
   expect(body.upgrade?.pricingUrl).toBe("https://clearapprove.pistacks.com/pricing");
+});
+
+function checkRecovery(body: unknown) {
+  expect(body).toMatchObject({ upgrade: {
+    pro: { checkoutUrl: PRO, price: "$19/mo" },
+    enterprise: { checkoutUrl: ENTERPRISE, price: "$79/mo" },
+    wiseB2b: { invoiceUrl: WISE_B2B_INVOICE_URL },
+    recovery: { guidance: expect.stringContaining("receipt"), contactUrl: expect.stringMatching(/^mailto:/) },
+  } });
+  expect(JSON.stringify(body)).not.toMatch(/workbench|deterministic|non-summing|Socrata|strictly unbundled|evidence graph|discrepancy sheet|co-pilot|Workers AI|buy\.polar\.sh/i);
+}
+
+it("includes recovery on a 429 without forwarding the upstream response", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("private", { status: 429 }));
+  try {
+    const response = await callWorker(new Request("https://clearapprove.pistacks.com/api/price-feedback", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "buyer@example.org", targetPrice: "$19" }),
+    }), { ...env, OPS_EVAL_INGEST_TOKEN: "fixture" });
+    expect(response.status).toBe(429);
+    checkRecovery(await response.json());
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it("issues a fresh UUIDv4 for every checkout alias and ignores supplied references", async () => {
+  const refs = new Set<string>();
+  for (const plan of ["pro", "polar", "19", "enterprise", "79"]) {
+    const target = ["enterprise", "79"].includes(plan) ? env.POLAR_CHECKOUT_ENTERPRISE_URL : env.POLAR_CHECKOUT_PRO_URL;
+    for (const prefix of ["", "/api"]) for (const suffix of ["", "/"]) {
+      const url = `https://clearapprove.pistacks.com${prefix}/checkout/${plan}${suffix}?reference_id=provided`;
+      for (let i = 0; i < 2; i++) {
+        const response = await callWorker(new Request(url, { headers: { "X-Pistack-Synthetic": "1" } }));
+        expect(response.status).toBe(307);
+        const loc = new URL(response.headers.get("location")!);
+        expect(loc.origin + loc.pathname).toBe(target);
+        const ref = loc.searchParams.get("reference_id")!;
+        expect(ref).toMatch(/^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/);
+        refs.add(ref);
+      }
+    }
+  }
+  expect(refs.size).toBe(40);
 });

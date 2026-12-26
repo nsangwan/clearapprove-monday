@@ -1,3 +1,4 @@
+import { buildUpgradeMetadata } from "../polar";
 import { callable, type Connection, type ConnectionContext } from "agents";
 import { createAI } from "agents/models/ai-sdk";
 import { AIChatAgent } from "@cloudflare/ai-chat";
@@ -1722,6 +1723,7 @@ export class ApprovalAdvisorAgent extends AIChatAgent<Env, WorkspaceSummaryState
     if (!this.checkAndIncrementAiQuota()) {
       return new Response(
         JSON.stringify({
+          upgrade: buildUpgradeMetadata(this.env),
           error:
             "Hourly advisor conversation limit reached (30 turns/hour). Your cross-checks and audit exports remain 100% available.",
         }),
