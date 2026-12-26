@@ -535,7 +535,7 @@ export class ApprovalBoardDO extends DurableObject<Env> {
     if (seats.length >= sub.maxUsers) {
       throw new ApprovalWorkflowError(
         "PLAN_SEAT_LIMIT_REACHED",
-        `Your "${PLAN_CATALOG[sub.planId].name}" plan includes up to ${sub.maxUsers} active decision/submission seats (${seats.length} currently active). Upgrade to Team ($19/mo) or Pro ($39/mo) to add seats — all historical approvals and SHA-256 audit CSV exports remain 100% unlocked.`,
+        `Your "${PLAN_CATALOG[sub.planId].name}" plan includes up to ${sub.maxUsers} active decision/submission seats (${seats.length} currently active). Upgrade to Pro ($19/mo, https://clearapprove.pistacks.com/checkout/pro) or Enterprise ($79/mo, https://clearapprove.pistacks.com/checkout/enterprise), or request a Wise B2B invoice (https://clearapprove.pistacks.com/?upgrade=wise). Pricing: https://clearapprove.pistacks.com/pricing. All historical approvals and audit CSV exports remain 100% unlocked.`,
         402
       );
     }
@@ -644,7 +644,7 @@ export class ApprovalBoardDO extends DurableObject<Env> {
     if (ledger.quotaExceeded || ledger.totalTokens + addTotal > ledger.monthlyLimit) {
       throw new ApprovalWorkflowError(
         "AI_TOKEN_QUOTA_EXCEEDED",
-        `The monthly AI allowance for ${monthKey} has been reached. Approval rules and amount checks remain available.`,
+        `The monthly AI allowance for ${monthKey} has been reached. Upgrade to Pro ($19/mo, https://clearapprove.pistacks.com/checkout/pro) or Enterprise ($79/mo, https://clearapprove.pistacks.com/checkout/enterprise), or request a Wise B2B invoice (https://clearapprove.pistacks.com/?upgrade=wise). Approval rules and amount checks remain available.`,
         429
       );
     }
@@ -1617,7 +1617,7 @@ export class ApprovalBoardDO extends DurableObject<Env> {
     if (params.enforceHardAiQuotaOnQuestion && params.question && ledgerBefore.quotaExceeded) {
       throw new ApprovalWorkflowError(
         "AI_TOKEN_QUOTA_EXCEEDED",
-        `The document Q&A allowance for ${ledgerBefore.monthKey} has been reached. Upgrade your monday.com plan or wait for the monthly reset. Amount and date checks remain unlimited.`,
+        `The document Q&A allowance for ${ledgerBefore.monthKey} has been reached. Upgrade to Pro ($19/mo, https://clearapprove.pistacks.com/checkout/pro) or Enterprise ($79/mo, https://clearapprove.pistacks.com/checkout/enterprise), request a Wise B2B invoice (https://clearapprove.pistacks.com/?upgrade=wise), or wait for the monthly reset. Amount and date checks remain unlimited.`,
         429
       );
     }

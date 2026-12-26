@@ -513,11 +513,24 @@ describe("Polar Checkout Config, MCP Discovery & Stateless POST /mcp", () => {
 });
 
 it("routes checkout and Wise intake without cookies or caller-controlled destinations", async () => {
+  const uuidV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   for (const plan of ["pro", "enterprise"] as const) {
-    const res = await callWorker(new Request("https://example.test/checkout/" + plan + "?url=https://example.org"));
-    expect(res.status).toBe(307);
-    expect(res.headers.get("Location")).toBe(plan === "pro" ? DEFAULT_POLAR_PRO_CHECKOUT_URL : DEFAULT_POLAR_ENTERPRISE_CHECKOUT_URL);
-    expect(res.headers.has("set-cookie")).toBe(false);
+    const expectedBase = plan === "pro" ? DEFAULT_POLAR_PRO_CHECKOUT_URL : DEFAULT_POLAR_ENTERPRISE_CHECKOUT_URL;
+    const res1 = await callWorker(new Request("https://example.test/checkout/" + plan + "?url=https://example.org"));
+    const res2 = await callWorker(new Request("https://example.test/checkout/" + plan + "?url=https://example.org"));
+    expect(res1.status).toBe(307);
+    expect(res2.status).toBe(307);
+    const loc1 = new URL(res1.headers.get("Location") ?? "");
+    const loc2 = new URL(res2.headers.get("Location") ?? "");
+    expect(`${loc1.origin}${loc1.pathname}`).toBe(expectedBase);
+    expect(`${loc2.origin}${loc2.pathname}`).toBe(expectedBase);
+    const ref1 = loc1.searchParams.get("reference_id") ?? "";
+    const ref2 = loc2.searchParams.get("reference_id") ?? "";
+    expect(ref1).toMatch(uuidV4);
+    expect(ref2).toMatch(uuidV4);
+    expect(ref1).not.toBe(ref2);
+    expect(loc1.searchParams.has("url")).toBe(false);
+    expect(res1.headers.has("set-cookie")).toBe(false);
   }
   const wise = await callWorker(new Request(WISE_B2B_INVOICE_URL));
   expect(await wise.text()).toContain("hello@pistacks.com");
@@ -637,7 +650,9 @@ it.each(["/checkout/pro", "/checkout/enterprise", "/api/checkout/pro", "/api/che
       const pro = path.endsWith("/pro");
       const redirect = await callWorker(new Request(url, { headers }));
       expect(redirect.status).toBe(307);
-      expect(redirect.headers.get("Location")).toBe(pro ? env.POLAR_CHECKOUT_PRO_URL : env.POLAR_CHECKOUT_ENTERPRISE_URL);
+      const loc = new URL(redirect.headers.get("Location") ?? "");
+      expect(`${loc.origin}${loc.pathname}`).toBe(pro ? env.POLAR_CHECKOUT_PRO_URL : env.POLAR_CHECKOUT_ENTERPRISE_URL);
+      expect(loc.searchParams.get("reference_id")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
       const disabled = { ...env };
       Reflect.deleteProperty(disabled, "POLAR_CHECKOUT_PRO_URL");
       Reflect.deleteProperty(disabled, "POLAR_CHECKOUT_ENTERPRISE_URL");
@@ -833,4 +848,67 @@ it.each([["iframe", "/item-view"], ["document", "/"]])("counts activated same-or
   } finally {
     spy.mockRestore();
   }
+});
+
+it("returns canonical Pro ($19/mo) and Enterprise ($79/mo) recovery links and upgrade metadata on 402 PLAN_SEAT_LIMIT_REACHED", async () => {
+  const accountId = "9900402";
+  const boardId = "8800402";
+  const baseHeaders = {
+    "Content-Type": "application/json",
+    "X-Monday-Account-Id": accountId,
+    "X-Monday-Board-Id": boardId,
+  };
+  await callWorker(new Request("https://clearapprove.pistacks.com/api/v1/subscription", {
+    method: "POST",
+    headers: { ...baseHeaders, "X-Monday-User-Id": "seat-1" },
+    body: JSON.stringify({ planId: "free" }),
+  }));
+  for (const i of [1, 2, 3]) {
+    const res = await callWorker(new Request("https://clearapprove.pistacks.com/api/v1/items", {
+      method: "POST",
+      headers: { ...baseHeaders, "X-Monday-User-Id": `seat-${i}` },
+      body: JSON.stringify({
+        itemId: `seat-item-${i}`,
+        itemName: `Seat Item ${i}`,
+        amountCents: 10000,
+        budgetCents: 20000,
+      }),
+    }));
+    expect(res.status).toBe(201);
+  }
+  const blocked = await callWorker(new Request("https://clearapprove.pistacks.com/api/v1/items", {
+    method: "POST",
+    headers: { ...baseHeaders, "X-Monday-User-Id": "seat-4" },
+    body: JSON.stringify({
+      itemId: "seat-item-4",
+      itemName: "Seat Item 4",
+      amountCents: 10000,
+      budgetCents: 20000,
+    }),
+  }));
+  expect(blocked.status).toBe(402);
+  const body = (await blocked.json()) as {
+    code: string;
+    error: string;
+    upgrade?: {
+      pro: { checkoutUrl: string; price: string };
+      enterprise: { checkoutUrl: string; price: string };
+      wiseB2b: { invoiceUrl: string };
+      pricingUrl: string;
+    };
+  };
+  expect(body.code).toBe("PLAN_SEAT_LIMIT_REACHED");
+  expect(body.error).toContain("Pro ($19/mo");
+  expect(body.error).toContain("Enterprise ($79/mo");
+  expect(body.error).toContain(PRO);
+  expect(body.error).toContain(ENTERPRISE);
+  expect(body.error).toContain(WISE_B2B_INVOICE_URL);
+  expect(body.error).not.toContain("$39/mo");
+  expect(body.error).not.toContain("Team ($19/mo)");
+  expect(body.upgrade?.pro.checkoutUrl).toBe(PRO);
+  expect(body.upgrade?.pro.price).toBe("$19/mo");
+  expect(body.upgrade?.enterprise.checkoutUrl).toBe(ENTERPRISE);
+  expect(body.upgrade?.enterprise.price).toBe("$79/mo");
+  expect(body.upgrade?.wiseB2b.invoiceUrl).toBe(WISE_B2B_INVOICE_URL);
+  expect(body.upgrade?.pricingUrl).toBe("https://clearapprove.pistacks.com/pricing");
 });

@@ -11,7 +11,7 @@ import {
   handleMcpServerCardResponse,
 } from "./mcp";
 import { MondayJwtError, resolveRequestSession } from "./monday/jwt";
-import { activationInstructions, checkoutTarget, resolveCheckoutConfig } from "./polar";
+import { activationInstructions, buildUpgradeMetadata, checkoutTarget, resolveCheckoutConfig } from "./polar";
 import { ApprovalWorkflowError, unwrapDoRpc } from "./shared/rpc";
 import type {
   ApprovalItemWorkflow,
@@ -105,9 +105,11 @@ const router = {
               headers: { ...HTML_SECURITY_HEADERS, ...headers },
             });
           }
+          const redirectUrl = new URL(target);
+          redirectUrl.searchParams.set("reference_id", crypto.randomUUID());
           return new Response(null, {
             status: 307,
-            headers: { Location: target, "Cache-Control": "no-store", ...(head ? {} : trackCheckout(ctx, request, `/checkout/${plan}`)) },
+            headers: { Location: redirectUrl.href, "Cache-Control": "no-store", ...(head ? {} : trackCheckout(ctx, request, `/checkout/${plan}`)) },
           });
         }
         if (pathname === "/") {
@@ -639,10 +641,12 @@ const router = {
             durationMs: Date.now() - startMs,
           })
         );
+        const includeUpgrade = error.status === 402 || error.status === 429;
         return jsonResponse(
           {
             error: error.message,
             code: error.code,
+            ...(includeUpgrade ? { upgrade: buildUpgradeMetadata(env) } : {}),
           },
           error.status
         );
