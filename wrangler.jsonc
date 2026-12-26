@@ -33,6 +33,10 @@
       {
         "name": "APPROVAL_BOARD_DO",
         "class_name": "ApprovalBoardDO"
+      },
+      {
+        "name": "APPROVAL_ADVISOR",
+        "class_name": "ApprovalAdvisorAgent"
       }
     ]
   },
@@ -41,7 +45,8 @@
       "tag": "v1",
       "new_sqlite_classes": ["ApprovalBoardDO"]
     },
-    { "tag": "v2", "new_sqlite_classes": ["PolarPurchase"] }
+    { "tag": "v2", "new_sqlite_classes": ["PolarPurchase"] },
+    { "tag": "v3", "new_sqlite_classes": ["ApprovalAdvisorAgent"] }
   ],
   "vars": {
     "INDEXNOW_KEY": "b6a5f17afa597c5df6d1c07f5b063228",

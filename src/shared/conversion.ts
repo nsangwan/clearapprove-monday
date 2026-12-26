@@ -1,5 +1,5 @@
 export function trackConversion(
-  stage: "sample_run",
+  stage: "sample_run" | "own_data",
   context: string,
   route: string,
   send: (url: string, body: Blob) => boolean

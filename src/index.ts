@@ -1,3 +1,9 @@
+import { routeAgentRequest } from "agents";
+import { ApprovalAdvisorAgent } from "./agents/ApprovalAdvisorAgent";
+import { buildAuditEvidenceReportHtml } from "./deliverables/audit-certificate";
+import { buildOwaspSafeAuditCsv } from "./deliverables/csv-export";
+import { buildEscalationDraftsMarkdown } from "./deliverables/escalation-drafts";
+import { buildApprovalWorkbookXlsx } from "./deliverables/xlsx-workbook";
 import { capture, isRealItem, priceFeedback, type Run } from "./evals";
 import { handlePolarWebhook } from "./polarWebhook";
 export { PolarPurchase } from "./polarWebhook";
@@ -20,6 +26,8 @@ import type {
   StageBlueprint,
   SubscriptionPlanId,
 } from "./shared/types";
+import type { WorkspaceSessionClaims } from "./shared/workspace-types";
+import { ADVISOR_BUNDLE_ETAG, ADVISOR_BUNDLE_JS } from "./ui/advisor-bundle.generated";
 import { CLIENT_BUNDLE_ETAG, CLIENT_BUNDLE_JS } from "./ui/client-bundle.generated";
 import { buildLlmsTxt, buildRobotsTxt, buildSitemapXml } from "./ui/marketplace";
 import {
@@ -35,16 +43,36 @@ import {
 } from "./ui/pages";
 import { APP_STYLES_CSS } from "./ui/styles";
 import { OPS_APP, allowsTelemetry, emitOps, sanitizeOpsMessage, trackCheckout } from "./opsTelemetry";
+import {
+  buildClearSessionCookieHeader,
+  buildSessionCookieHeader,
+  isAllowedAgentOrigin,
+  parseCookieValue,
+  resolveWorkspaceSessionSecret,
+  signWorkspaceSessionToken,
+  verifyWorkspaceRequestSession,
+  verifyWorkspaceSessionToken,
+  WORKSPACE_ID_RE,
+  WORKSPACE_SESSION_COOKIE,
+  WORKSPACE_SESSION_TTL_MS,
+} from "./workspace/session";
 
-export { ApprovalBoardDO };
+export { ApprovalBoardDO, ApprovalAdvisorAgent };
 
-const HTML_SECURITY_HEADERS: Record<string, string> = {
-  "Content-Type": "text/html; charset=utf-8",
-  "Content-Security-Policy":
-    "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' https://ops.pistacks.com; connect-src 'self' https://ops.pistacks.com https://api.monday.com; frame-src 'self' blob:; frame-ancestors 'self' https://*.monday.com https://monday.com;",
-  "X-Content-Type-Options": "nosniff",
-  "Referrer-Policy": "strict-origin-when-cross-origin",
-};
+function buildHtmlSecurityHeaders(requestUrl: string): Record<string, string> {
+  const host = new URL(requestUrl).hostname;
+  const isLocalDev = host === "localhost" || host === "127.0.0.1";
+  const wsOrigins = isLocalDev
+    ? "ws://localhost:* ws://127.0.0.1:* wss://clearapprove.pistacks.com wss://clearapprove.preps.in"
+    : "wss://clearapprove.pistacks.com wss://clearapprove.preps.in";
+  return {
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Security-Policy":
+      `default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' https://ops.pistacks.com; connect-src 'self' https://ops.pistacks.com https://api.monday.com ${wsOrigins}; worker-src 'self'; frame-src 'self' blob:; frame-ancestors 'self' https://*.monday.com https://monday.com;`,
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+  };
+}
 
 const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -69,12 +97,36 @@ function getBoardStub(env: Env, accountId: string, boardId: string) {
   return env.APPROVAL_BOARD_DO.getByName(doName);
 }
 
+const SESSION_ISSUANCE_WINDOW_MS = 10 * 60 * 1000;
+const SESSION_ISSUANCE_MAX_PER_IP = 10;
+
+async function checkSessionIssuanceRateLimit(request: Request, env: Env): Promise<boolean> {
+  const ip =
+    request.headers.get("CF-Connecting-IP") ??
+    request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ??
+    "local";
+  if (ip === "local") return true;
+  const limiter = env.APPROVAL_ADVISOR.getByName("rate-limit-global") as unknown as {
+    checkCoordinatedRateLimit(p: {
+      bucketKey: string;
+      windowMs: number;
+      maxRequests: number;
+    }): Promise<boolean>;
+  };
+  return limiter.checkCoordinatedRateLimit({
+    bucketKey: `sess:${ip}`,
+    windowMs: SESSION_ISSUANCE_WINDOW_MS,
+    maxRequests: SESSION_ISSUANCE_MAX_PER_IP,
+  });
+}
+
 const router = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext, head = false): Promise<Response> {
     const startMs = Date.now();
+    const htmlSecurityHeaders = buildHtmlSecurityHeaders(request.url);
     const htmlResponse = (html: string) => new Response(
       allowsTelemetry(request) ? html : html.replace(OPS_BEACON, ""),
-      { headers: HTML_SECURITY_HEADERS }
+      { headers: htmlSecurityHeaders }
     );
     const url = new URL(request.url);
     const { pathname } = url;
@@ -84,12 +136,239 @@ const router = {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
 
+    // --- Isolated Cloudflare Agents Route (/agents/approval-advisor/:id/*) ---
+    if (pathname.startsWith("/agents/")) {
+      const agentMatch = /^\/agents\/approval-advisor\/([^/]+)(?:\/.*)?$/.exec(pathname);
+      if (!agentMatch || !WORKSPACE_ID_RE.test(agentMatch[1])) {
+        return jsonResponse({ error: "Invalid agent route or workspace ID.", code: "INVALID_AGENT_ROUTE" }, 400);
+      }
+      const targetWorkspaceId = agentMatch[1];
+      const verifyAgentAccess = async (req: Request): Promise<Response | void> => {
+        if (!isAllowedAgentOrigin(req)) {
+          return jsonResponse({ error: "Origin not allowed.", code: "FORBIDDEN_ORIGIN" }, 403);
+        }
+        const claims = await verifyWorkspaceRequestSession(req, targetWorkspaceId, env);
+        if (!claims) {
+          return jsonResponse({ error: "Valid workspace session required.", code: "UNAUTHORIZED_WORKSPACE" }, 401);
+        }
+        const advisorStub = env.APPROVAL_ADVISOR.getByName(targetWorkspaceId) as unknown as {
+          verifyMembership(sessionId: string): Promise<boolean>;
+        };
+        const active = await advisorStub.verifyMembership(claims.sessionId);
+        if (!active) {
+          return jsonResponse({ error: "Workspace session expired or revoked.", code: "SESSION_REVOKED" }, 401);
+        }
+      };
+
+      // Strictly restricted env binding: APPROVAL_BOARD_DO, POLAR_PURCHASES, POLAR_ENTITLEMENTS are unreachable!
+      const agentResponse = await routeAgentRequest(
+        request,
+        { APPROVAL_ADVISOR: env.APPROVAL_ADVISOR },
+        {
+          onBeforeConnect: verifyAgentAccess,
+          onBeforeRequest: verifyAgentAccess,
+        }
+      );
+      return agentResponse ?? jsonResponse({ error: "Agent not found.", code: "AGENT_NOT_FOUND" }, 404);
+    }
+
+    // --- Standalone Workspace Session & Authenticated Deliverable Exports ---
+    if (pathname === "/api/workspace/session" && request.method === "POST") {
+      if (!isAllowedAgentOrigin(request)) {
+        return jsonResponse({ error: "Origin not allowed.", code: "FORBIDDEN_ORIGIN" }, 403);
+      }
+      const secret = resolveWorkspaceSessionSecret(env, request.url);
+      const existingToken = parseCookieValue(request.headers.get("Cookie"), WORKSPACE_SESSION_COOKIE);
+      const existingClaims = await verifyWorkspaceSessionToken(existingToken, secret);
+      if (existingClaims) {
+        const advisorStub = env.APPROVAL_ADVISOR.getByName(existingClaims.workspaceId) as unknown as {
+          verifyMembership(sessionId: string): Promise<boolean>;
+        };
+        if (await advisorStub.verifyMembership(existingClaims.sessionId)) {
+          return jsonResponse({
+            workspaceId: existingClaims.workspaceId,
+            actorName: existingClaims.actorName,
+            expiresAt: existingClaims.expiresAt,
+          });
+        }
+      }
+
+      if (!(await checkSessionIssuanceRateLimit(request, env))) {
+        return jsonResponse(
+          { error: "Too many workspace sessions created recently. Please retry in a few minutes.", code: "RATE_LIMITED" },
+          429
+        );
+      }
+
+      const now = Date.now();
+      const claims: WorkspaceSessionClaims = {
+        workspaceId: `ws-${crypto.randomUUID()}`,
+        sessionId: `sess-${crypto.randomUUID()}`,
+        actorId: `owner-${crypto.randomUUID().slice(0, 8)}`,
+        actorName: "Workspace Owner",
+        role: "Workspace Owner",
+        issuedAt: now,
+        expiresAt: now + WORKSPACE_SESSION_TTL_MS,
+      };
+      const advisorStub = env.APPROVAL_ADVISOR.getByName(claims.workspaceId) as unknown as {
+        initializeSession(c: WorkspaceSessionClaims): Promise<unknown>;
+      };
+      await advisorStub.initializeSession(claims);
+      const token = await signWorkspaceSessionToken(claims, secret);
+      return jsonResponse(
+        {
+          workspaceId: claims.workspaceId,
+          actorName: claims.actorName,
+          expiresAt: claims.expiresAt,
+        },
+        200,
+        {
+          "Set-Cookie": buildSessionCookieHeader(token, request.url),
+          "Cache-Control": "no-store",
+        }
+      );
+    }
+
+    if (pathname === "/api/workspace/session/revoke" && request.method === "POST") {
+      const secret = resolveWorkspaceSessionSecret(env, request.url);
+      const existingToken = parseCookieValue(request.headers.get("Cookie"), WORKSPACE_SESSION_COOKIE);
+      const existingClaims = await verifyWorkspaceSessionToken(existingToken, secret);
+      if (existingClaims) {
+        const advisorStub = env.APPROVAL_ADVISOR.getByName(existingClaims.workspaceId) as unknown as {
+          revokeSession(): Promise<void>;
+        };
+        await advisorStub.revokeSession();
+      }
+      return jsonResponse(
+        { revoked: true },
+        200,
+        {
+          "Set-Cookie": buildClearSessionCookieHeader(request.url),
+          "Cache-Control": "no-store",
+        }
+      );
+    }
+
+    const wsDeleteMatch = /^\/api\/workspace\/([^/]+)$/.exec(pathname);
+    if (wsDeleteMatch && request.method === "DELETE") {
+      const wsId = wsDeleteMatch[1];
+      const claims = await verifyWorkspaceRequestSession(request, wsId, env);
+      if (!claims) {
+        return jsonResponse({ error: "Unauthorized workspace session.", code: "UNAUTHORIZED_WORKSPACE" }, 401);
+      }
+      const advisorStub = env.APPROVAL_ADVISOR.getByName(wsId) as unknown as {
+        verifyMembership(sessionId: string): Promise<boolean>;
+        deleteWorkspaceData(): Promise<void>;
+      };
+      if (!(await advisorStub.verifyMembership(claims.sessionId))) {
+        return jsonResponse({ error: "Session revoked or expired.", code: "SESSION_REVOKED" }, 401);
+      }
+      await advisorStub.deleteWorkspaceData();
+      return jsonResponse(
+        { deleted: true, workspaceId: wsId },
+        200,
+        {
+          "Set-Cookie": buildClearSessionCookieHeader(request.url),
+          "Cache-Control": "no-store",
+        }
+      );
+    }
+
+    const wsExportMatch = /^\/api\/workspace\/([^/]+)\/export\/(workbook\.xlsx|audit\.csv|evidence-report\.html|escalations\.md|canonical-audit\.json)$/.exec(
+      pathname
+    );
+    if (wsExportMatch && request.method === "GET") {
+      const wsId = wsExportMatch[1];
+      const kind = wsExportMatch[2];
+      const claims = await verifyWorkspaceRequestSession(request, wsId, env);
+      if (!claims) {
+        return jsonResponse({ error: "Unauthorized workspace session.", code: "UNAUTHORIZED_WORKSPACE" }, 401);
+      }
+      const advisorStub = env.APPROVAL_ADVISOR.getByName(wsId) as unknown as {
+        verifyMembership(sessionId: string): Promise<boolean>;
+        getExportBundle(sessionId: string): Promise<{
+          state: import("./shared/workspace-types").WorkspaceSummaryState;
+          auditEvents: import("./shared/types").AuditEventRecord[];
+          canonical: import("./shared/workspace-types").CanonicalAuditExport;
+        }>;
+      };
+      if (!(await advisorStub.verifyMembership(claims.sessionId))) {
+        return jsonResponse({ error: "Session revoked or expired.", code: "SESSION_REVOKED" }, 401);
+      }
+      const bundle = await advisorStub.getExportBundle(claims.sessionId);
+      const shortId = wsId.slice(0, 11);
+
+      if (kind === "workbook.xlsx") {
+        const xlsxBytes = buildApprovalWorkbookXlsx({
+          state: bundle.state,
+          auditEvents: bundle.auditEvents,
+        });
+        return new Response(xlsxBytes, {
+          status: 200,
+          headers: {
+            "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "Content-Disposition": `attachment; filename="clearapprove-matrix-${shortId}.xlsx"`,
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+          },
+        });
+      }
+      if (kind === "audit.csv") {
+        const csv = buildOwaspSafeAuditCsv({
+          events: bundle.auditEvents,
+          verification: bundle.state.auditVerification,
+          snapshotRevision: bundle.state.revision,
+        });
+        return new Response(csv, {
+          status: 200,
+          headers: {
+            "Content-Type": "text/csv; charset=utf-8",
+            "Content-Disposition": `attachment; filename="clearapprove-audit-${shortId}.csv"`,
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+          },
+        });
+      }
+      if (kind === "evidence-report.html") {
+        const html = buildAuditEvidenceReportHtml({
+          state: bundle.state,
+          auditEvents: bundle.auditEvents,
+        });
+        return new Response(html, {
+          status: 200,
+          headers: {
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Disposition": `attachment; filename="clearapprove-audit-report-${shortId}.html"`,
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none';",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+          },
+        });
+      }
+      if (kind === "escalations.md") {
+        const md = buildEscalationDraftsMarkdown(bundle.state);
+        return new Response(md, {
+          status: 200,
+          headers: {
+            "Content-Type": "text/markdown; charset=utf-8",
+            "Content-Disposition": `attachment; filename="clearapprove-escalations-${shortId}.md"`,
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+          },
+        });
+      }
+      return jsonResponse(bundle.canonical, 200, {
+        "Content-Disposition": `attachment; filename="clearapprove-canonical-audit-${shortId}.json"`,
+        "Cache-Control": "no-store",
+      });
+    }
+
     try {
       // --- Static & Marketplace HTML Routes ---
       if (request.method === "GET") {
         if (pathname === "/" && url.searchParams.get("upgrade") === "wise") {
           return new Response(renderInvoiceFallback(), {
-            headers: { ...HTML_SECURITY_HEADERS, "Cache-Control": "no-store" },
+            headers: { ...htmlSecurityHeaders, "Cache-Control": "no-store" },
           });
         }
         const checkout = /^\/(?:api\/)?checkout\/(pro|enterprise)$/.exec(pathname);
@@ -102,7 +381,7 @@ const router = {
               return jsonResponse({ error: "Checkout unavailable" }, 503, headers);
             }
             return new Response(renderInvoiceFallback(resolveCheckoutConfig().plans[plan]), {
-              headers: { ...HTML_SECURITY_HEADERS, ...headers },
+              headers: { ...htmlSecurityHeaders, ...headers },
             });
           }
           const redirectUrl = new URL(target);
@@ -200,6 +479,16 @@ const router = {
             headers: {
               "Content-Type": "application/javascript; charset=utf-8",
               ETag: `"${CLIENT_BUNDLE_ETAG}"`,
+              "Cache-Control": "public, max-age=300",
+              "X-Content-Type-Options": "nosniff",
+            },
+          });
+        }
+        if (pathname === "/advisor-chat.js") {
+          return new Response(ADVISOR_BUNDLE_JS, {
+            headers: {
+              "Content-Type": "application/javascript; charset=utf-8",
+              ETag: `"${ADVISOR_BUNDLE_ETAG}"`,
               "Cache-Control": "public, max-age=300",
               "X-Content-Type-Options": "nosniff",
             },

@@ -1079,4 +1079,172 @@ dialog::backdrop {
   font-size: 0.8rem;
   color: var(--text-muted);
 }
+
+/* --- Approval Packet Studio & Streaming Advisor Island --- */
+.advisor-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  margin-block-end: 0.85rem;
+}
+
+.advisor-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+@media (max-width: 920px) {
+  .advisor-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.advisor-item-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  max-block-size: 260px;
+  overflow-y: auto;
+}
+
+.advisor-item-btn {
+  text-align: left;
+  width: 100%;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.84rem;
+}
+
+.advisor-item-btn:hover {
+  background: var(--surface-subtle);
+}
+
+.advisor-item-btn--active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.advisor-chat-pane {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 460px;
+}
+
+.advisor-messages {
+  flex: 1 1 auto;
+  min-block-size: 280px;
+  max-block-size: 460px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  margin-block-end: 0.75rem;
+}
+
+.advisor-chips {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.advisor-chip {
+  text-align: left;
+  justify-content: flex-start;
+  font-weight: 500;
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+
+.chat-bubble {
+  padding: 0.65rem 0.85rem;
+  border-radius: 10px;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  max-inline-size: 92%;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.chat-bubble--user {
+  align-self: flex-end;
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.chat-bubble--assistant {
+  align-self: flex-start;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+.chat-bubble__role {
+  font-size: 0.72rem;
+  font-weight: 700;
+  opacity: 0.78;
+  margin-block-end: 0.25rem;
+}
+
+.tool-progress-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.35rem 0.6rem;
+  margin-block: 0.3rem;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-subtle);
+  font-size: 0.78rem;
+}
+
+.tool-progress-card__dot {
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.proposal-card {
+  padding: 0.75rem 0.9rem;
+  border: 1.5px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  margin-block-end: 0.55rem;
+}
+
+.typing-indicator {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  font-style: italic;
+  padding: 0.25rem 0.4rem;
+}
+
+.advisor-composer {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.advisor-composer input {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: 0.86rem;
+}
 `;

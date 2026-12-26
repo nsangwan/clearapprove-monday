@@ -1,5 +1,6 @@
 import { feedback, retention } from "./feedback";
 import { presets } from "../shared/presets";
+import { ADVISOR_BUNDLE_ETAG } from "./advisor-bundle.generated";
 import { CLIENT_BUNDLE_ETAG } from "./client-bundle.generated";
 import { CLEARAPPROVE_BASE_URL, renderDemoVideoBodyHtml, renderPricingBodyHtml, SUPPORT_EMAIL } from "./marketplace";
 
@@ -108,11 +109,20 @@ export function renderWorkspacePage(
             <span id="sdk-connection-status">Sample mode ready</span>
           </div>
           <h1>Stop approving monday.com purchases whose attached SOW doesn’t match the board</h1>
-          <p>Approvers routinely click Approve on a $15,000 monday.com row while the attached vendor PDF quietly bills $18,400 with auto-renewal. ClearApprove checks attached quotes against your board columns, routes sequential or parallel sign-offs, and logs a tamper-evident audit trail.</p>
+          <p>Drop a messy approval register (<code>.xlsx</code> / <code>.csv</code>) or vendor quote (<code>.pdf</code>), verify totals and renewal clauses with the streaming Approval Advisor, and export a formula-live matrix and audit report.</p>
+          <div class="btn-row" style="margin-block:0.9rem 0.75rem;">
+            <button type="button" class="btn btn--primary" id="btn-hero-upload-packet">
+              Upload Register (.xlsx / .csv) or Quote (.pdf)
+            </button>
+            <button type="button" class="btn" id="btn-hero-open-advisor">
+              Load Sample Approval Packet &amp; Advisor
+            </button>
+            <input type="file" id="hero-packet-file-input" multiple accept=".xlsx,.csv,.tsv,.pdf,.txt,.md" hidden aria-hidden="true" tabindex="-1" />
+          </div>
           <div class="purchase-options">
             ${presets.map(sample => `
               <button type="button" data-preset="${sample.id}" aria-controls="approval-result" aria-pressed="false">
-                <strong>${escapeHtml(sample.label)}</strong><span>Run sample: ${escapeHtml(sample.hint)} →</span>
+                <strong>${escapeHtml(sample.label)}</strong><span>Quick check: ${escapeHtml(sample.hint)} →</span>
               </button>`).join("")}
           </div>
         </div>
@@ -150,8 +160,11 @@ export function renderWorkspacePage(
         </div>`;
 
   const bodyHtml = `
-    <div id="clearapprove-workspace" data-requires-session="${requiresSession}">
+    <div id="clearapprove-workspace" data-requires-session="${requiresSession}" data-advisor-v="${encodeURIComponent(ADVISOR_BUNDLE_ETAG)}">
       ${heroIntro}
+      <section id="advisor-island-shell" class="card" hidden aria-label="Approval Packet Studio and Streaming Advisor" style="margin-block-end:1.1rem;">
+        <div id="advisor-island-mount"></div>
+      </section>
       <section id="approval-result" class="card approval-result" hidden aria-label="Approval result">
         <div role="status">
           <strong id="result-source"></strong>
@@ -594,7 +607,8 @@ export function renderPrivacyPage(): string {
 
       <h2>5. Data Retention, Export &amp; Right to Erasure</h2>
       <ul>
-        <li>Customers may export their complete SHA-256 audit log in CSV format at any time at zero cost, including after subscription cancellation or downgrade to the Free plan.</li>
+        <li><strong>Standalone Web Workspaces:</strong> Uploaded approval registers, vendor quotes, and Advisor chat transcripts in standalone web sessions are stored in an isolated session container with automatic 7-day inactivity cleanup and one-click immediate deletion (<strong>Delete Workspace</strong>).</li>
+        <li>Customers may export their complete audit log in CSV, Excel, JSON, or printable HTML format at any time at zero cost, including after subscription cancellation or downgrade to the Free plan.</li>
         <li>Workspace administrators may request immediate deletion of board storage upon uninstallation or by emailing <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a> (completed within 72 hours).</li>
       </ul>
     </article>

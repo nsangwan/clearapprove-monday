@@ -1,5 +1,6 @@
 import { presets, simulatePurchase } from "../shared/presets";
 import { trackConversion } from "../shared/conversion";
+import { extractPdfTextBounded } from "../intake/pdf-text";
 import { MondaySdkBridge, type MondayIframeContext } from "./monday-bridge";
 import type {
   ApprovalItemWorkflow,
@@ -75,6 +76,61 @@ class ClearApproveClientApp {
   private selectedRole: string = "Finance Lead";
   private activeAttachment: AttachmentAsset | null = null;
   private lastCompiledRulePrompt: string = "";
+  private advisorBundlePromise: Promise<void> | null = null;
+
+  private ensureAdvisorLoaded(): Promise<void> {
+    if (typeof (window as unknown as { __mountClearApproveAdvisor?: unknown }).__mountClearApproveAdvisor === "function") {
+      return Promise.resolve();
+    }
+    if (this.advisorBundlePromise) return this.advisorBundlePromise;
+    this.advisorBundlePromise = new Promise<void>((resolve, reject) => {
+      const root = document.getElementById("clearapprove-workspace");
+      const version = root?.dataset.advisorV ?? "";
+      const script = document.createElement("script");
+      script.src = version ? `/advisor-chat.js?v=${encodeURIComponent(version)}` : "/advisor-chat.js";
+      script.async = true;
+      script.onload = () => resolve();
+      script.onerror = () => reject(new Error("Failed to load Approval Advisor bundle."));
+      document.head.appendChild(script);
+    });
+    return this.advisorBundlePromise;
+  }
+
+  private advisorMounted = false;
+
+  private async openAdvisorStudio(options?: {
+    initialAction?: "sample" | "upload";
+    initialFiles?: File[];
+  }): Promise<void> {
+    const shell = document.getElementById("advisor-island-shell");
+    const mount = document.getElementById("advisor-island-mount");
+    if (!shell || !mount) return;
+    shell.hidden = false;
+    if (!this.advisorMounted) {
+      mount.textContent = "Loading Approval Studio & Advisor…";
+    }
+    shell.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    try {
+      await this.ensureAdvisorLoaded();
+      const mountFn = (window as unknown as {
+        __mountClearApproveAdvisor?: (
+          el: HTMLElement,
+          opts?: { initialAction?: "sample" | "upload"; initialFiles?: File[] }
+        ) => void;
+      }).__mountClearApproveAdvisor;
+      if (mountFn) {
+        if (!this.advisorMounted) {
+          mount.textContent = "";
+          this.advisorMounted = true;
+        }
+        mountFn(mount, options);
+      }
+    } catch (err) {
+      if (!this.advisorMounted) {
+        mount.textContent = err instanceof Error ? err.message : "Unable to start Approval Advisor.";
+      }
+    }
+  }
 
   async boot(): Promise<void> {
     setupFeedback();
@@ -92,6 +148,25 @@ class ClearApproveClientApp {
         if (telemetry) trackConversion("sample_run", sample.id, location.pathname, send);
       });
     }
+    const heroUploadBtn = document.getElementById("btn-hero-upload-packet");
+    const heroFileInput = document.getElementById("hero-packet-file-input") as HTMLInputElement | null;
+    heroUploadBtn?.addEventListener("click", () => {
+      heroFileInput?.click();
+    });
+    heroFileInput?.addEventListener("change", () => {
+      const snapshot = Array.from(heroFileInput.files ?? []);
+      heroFileInput.value = "";
+      if (snapshot.length > 0) {
+        if (telemetry) trackConversion("own_data", "hero_upload", location.pathname, send);
+        void this.openAdvisorStudio({ initialAction: "upload", initialFiles: snapshot });
+      }
+    });
+
+    document.getElementById("btn-hero-open-advisor")?.addEventListener("click", () => {
+      if (telemetry) trackConversion("sample_run", "advisor_sample_packet", location.pathname, send);
+      void this.openAdvisorStudio({ initialAction: "sample" });
+    });
+
     this.setupTabs();
     this.setupDialogDrawer();
     this.mondayCtx = await this.bridge.initializeContext();
@@ -879,11 +954,31 @@ class ClearApproveClientApp {
     const viewport = document.getElementById("drawer-document-viewport");
     if (!viewport) return;
 
-    if (file.type === "application/pdf") {
+    if (file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")) {
       const blobUrl = URL.createObjectURL(file);
-      viewport.innerHTML = `<iframe src="${blobUrl}" title="Inline PDF preview of ${escapeHtml(
-        file.name
-      )}" style="inline-size:100%;block-size:70vh;border:1px solid var(--border);border-radius:8px;background:#fff;"></iframe>`;
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const pdf = extractPdfTextBounded(bytes);
+      const iframe = document.createElement("iframe");
+      iframe.src = blobUrl;
+      iframe.title = `Inline PDF preview of ${file.name}`;
+      iframe.style.cssText =
+        "inline-size:100%;block-size:62vh;border:1px solid var(--border);border-radius:8px;background:#fff;";
+      viewport.replaceChildren(iframe);
+      if (pdf.fullText.trim()) {
+        const syntheticPdf: AttachmentAsset = {
+          id: `local-pdf-${Date.now()}`,
+          name: file.name,
+          mimeType: "application/pdf",
+          previewKind: "pdf",
+          sizeBytes: file.size,
+          uploadedBy: "Local Browser Inspector",
+          uploadedAt: new Date().toISOString(),
+          documentText: pdf.fullText,
+          previewMarkup: "",
+        };
+        this.activeAttachment = syntheticPdf;
+        await this.executeAttachmentVerification(wf, syntheticPdf);
+      }
       return;
     }
 
