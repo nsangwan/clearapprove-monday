@@ -144,7 +144,7 @@ class ClearApproveClientApp {
       if (!sample) continue;
       button.addEventListener("click", () => {
         const result = simulatePurchase(sample);
-        this.showResult("Simulation · " + sample.label, result.title, result.detail + " AI extraction simulated.", sample.id);
+        this.showResult("Sample check · " + sample.label, result.title, result.detail, sample.id);
         if (telemetry) trackConversion("sample_run", sample.id, location.pathname, send);
       });
     }
@@ -165,6 +165,25 @@ class ClearApproveClientApp {
     document.getElementById("btn-hero-open-advisor")?.addEventListener("click", () => {
       if (telemetry) trackConversion("sample_run", "advisor_sample_packet", location.pathname, send);
       void this.openAdvisorStudio({ initialAction: "sample" });
+    });
+
+    document.getElementById("btn-hero-run-paste")?.addEventListener("click", () => {
+      const pasteEl = document.getElementById("hero-paste-input") as HTMLTextAreaElement | null;
+      const raw = pasteEl?.value.trim() ?? "";
+      if (!raw) {
+        pasteEl?.focus();
+        return;
+      }
+      const lines = raw.split(/\r?\n/).filter((l) => l.trim().length > 0);
+      const looksTabular = lines.length >= 2 && (lines[0].includes("\t") || lines[0].includes(",") || lines[0].includes(";"));
+      const normalized = looksTabular && lines[0].includes("\t") && !lines[0].includes(",")
+        ? lines.map((l) => l.split("\t").map((cell) => `"${cell.replace(/"/g, '""')}"`).join(",")).join("\n")
+        : raw;
+      const filename = looksTabular ? "pasted-approval-rows.csv" : "pasted-vendor-quote.txt";
+      const mimeType = looksTabular ? "text/csv" : "text/plain";
+      const file = new File([normalized], filename, { type: mimeType });
+      if (telemetry) trackConversion("own_data", "hero_paste", location.pathname, send);
+      void this.openAdvisorStudio({ initialAction: "upload", initialFiles: [file] });
     });
 
     this.setupTabs();
@@ -632,7 +651,7 @@ class ClearApproveClientApp {
             ? `
           <div class="field-group" style="margin-block-end:0.75rem;">
             <label class="field-label" for="decision-rationale-input">
-              Approver Decision Rationale Note (Posted directly to monday.com Item Updates &amp; sealed into SHA-256 audit log)
+              Approver Decision Rationale Note (Posted directly to monday.com Item Updates &amp; recorded in the tamper-evident audit log)
             </label>
             <span class="field-hint">
               Acting as <strong>${escapeHtml(this.selectedRole)}</strong> on <strong>${escapeHtml(
@@ -643,7 +662,7 @@ class ClearApproveClientApp {
           </div>
           <label style="display:flex;align-items:center;gap:0.45rem;font-size:0.8rem;margin-block-end:0.75rem;">
             <input type="checkbox" id="admin-override-checkbox" />
-            <span>Act with Workspace Admin Role Override (permits signing on behalf of another role when an approver is out of office — recorded explicitly in SHA-256 audit log)</span>
+            <span>Act with Workspace Admin Role Override (permits signing on behalf of another role when an approver is out of office — recorded explicitly in the audit log)</span>
           </label>
           <div class="btn-row">
             <button type="button" class="btn btn--success" id="btn-decide-approve">
@@ -664,7 +683,7 @@ class ClearApproveClientApp {
             )}</strong> and has no active stage awaiting votes. Reopen and resubmit below if revised documents or updated board budgets are ready for Stage 1 review.
           </div>
           <button type="button" class="btn btn--primary" id="btn-resubmit-workflow">
-            Reopen &amp; Resubmit Item to Stage 1 Review (Preserves Prior SHA-256 History)
+            Reopen &amp; Resubmit Item to Stage 1 Review (Preserves Prior Audit History)
           </button>
         `
         }
@@ -761,7 +780,7 @@ class ClearApproveClientApp {
         throw new Error(body.error ?? `Decision failed (${res.status})`);
       }
 
-      const msg = `Recorded ${decision.toUpperCase()} on item #${itemId}. Synced monday.com Status column to "${body.workflow?.mondayStatusLabel}" and sealed SHA-256 event ${body.auditEvent?.eventHash.slice(0, 14)}….`;
+      const msg = `Recorded ${decision.toUpperCase()} on item #${itemId}. Synced monday.com Status column to "${body.workflow?.mondayStatusLabel}" and saved to the tamper-evident audit trail.`;
       this.bridge.notifyMondayToast(msg, "success");
 
       if (fromDrawer) {
@@ -1117,7 +1136,7 @@ class ClearApproveClientApp {
 
       if (saveRule) {
         this.showStatusBanner(
-          `Activated compiled routing policy (${data.savedRuleId}) for future monday.com items and recorded activation in the SHA-256 audit ledger.`,
+          `Activated compiled routing policy (${data.savedRuleId}) for future monday.com items and recorded activation in the audit log.`,
           "success"
         );
         await this.refreshBoard();

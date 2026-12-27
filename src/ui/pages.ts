@@ -101,53 +101,65 @@ export function renderWorkspacePage(
     mode === "overview"
       ? `
     <section class="studio-hero purchase-demo" aria-label="Quote check and approval routing demo">
-      <div class="studio-hero__grid">
+      <div class="studio-hero__grid" style="grid-template-columns:minmax(0,1fr);max-inline-size:860px;">
         <div>
           <div class="studio-kicker">
-            <span>MONDAY.COM ITEM &amp; BOARD STUDIO</span>
+            <span>QUOTE CHECK &amp; APPROVAL ROUTING</span>
             <span>·</span>
             <span id="sdk-connection-status">Sample mode ready</span>
           </div>
-          <h1>Stop approving monday.com purchases whose attached SOW doesn’t match the board</h1>
-          <p>Drop a messy approval register (<code>.xlsx</code> / <code>.csv</code>) or vendor quote (<code>.pdf</code>), verify totals and renewal clauses with the streaming Approval Advisor, and export a formula-live matrix and audit report.</p>
-          <div class="btn-row" style="margin-block:0.9rem 0.75rem;">
-            <button type="button" class="btn btn--primary" id="btn-hero-upload-packet">
-              Upload Register (.xlsx / .csv) or Quote (.pdf)
+          <h1>Catch vendor quotes that exceed your budget before you approve them</h1>
+          <p>Try a 1-click sample below, upload a vendor quote or approval spreadsheet, or paste rows directly to catch over-budget totals, missing POs, and auto-renewal terms.</p>
+          <div class="btn-row" style="margin-block:0.9rem 0.65rem;">
+            <button type="button" class="btn btn--primary" id="btn-hero-open-advisor">
+              Try Sample Approval Packet
             </button>
-            <button type="button" class="btn" id="btn-hero-open-advisor">
-              Load Sample Approval Packet &amp; Advisor
+            <button type="button" class="btn" id="btn-hero-upload-packet">
+              Upload Quote or Spreadsheet
             </button>
             <input type="file" id="hero-packet-file-input" multiple accept=".xlsx,.csv,.tsv,.pdf,.txt,.md" hidden aria-hidden="true" tabindex="-1" />
           </div>
+          <details style="margin-block:0.35rem 0.85rem;">
+            <summary style="cursor:pointer;font-weight:600;font-size:0.86rem;">Or paste vendor quote text or spreadsheet rows</summary>
+            <div style="margin-block-start:0.55rem;display:grid;gap:0.5rem;">
+              <label class="field-label" for="hero-paste-input">Paste rows from Excel / Google Sheets or vendor SOW / invoice text</label>
+              <textarea id="hero-paste-input" rows="3" placeholder="Paste vendor quote text (e.g. Total Fee: $18,400.00 USD, 12-month auto-renewal) or spreadsheet rows..."></textarea>
+              <div class="btn-row">
+                <button type="button" class="btn btn--primary" id="btn-hero-run-paste">Check Pasted Quote or Rows</button>
+              </div>
+            </div>
+          </details>
           <div class="purchase-options">
             ${presets.map(sample => `
               <button type="button" data-preset="${sample.id}" aria-controls="approval-result" aria-pressed="false">
                 <strong>${escapeHtml(sample.label)}</strong><span>Quick check: ${escapeHtml(sample.hint)} →</span>
               </button>`).join("")}
           </div>
+          <details style="margin-block-start:0.85rem;">
+            <summary style="cursor:pointer;font-weight:600;font-size:0.84rem;">See example caught SOW mismatch (+$3,400 held before sign-off)</summary>
+            <aside class="board-specimen" style="margin-block-start:0.6rem;" aria-label="Caught board vs SOW mismatch specimen">
+              <div class="board-specimen__bar">
+                <span class="board-specimen__title">Item #1001 · Cobalt Ridge PenTest SOW</span>
+                <span class="badge badge--blocked_warning">+$3,400 Overage Held</span>
+              </div>
+              <div class="board-specimen__body">
+                <div class="diff-pair">
+                  <div class="diff-col">
+                    <small>Board Budget Column</small>
+                    <strong>$15,000.00 USD</strong>
+                  </div>
+                  <div class="diff-col diff-col--flag">
+                    <small>Attached SOW Total</small>
+                    <strong>$18,400.00 USD</strong>
+                  </div>
+                </div>
+                <div class="diff-verdict">
+                  <strong>Caught before Stage 1 sign-off (+22.7% over budget):</strong> Missing PO flagged &amp; 12-month auto-renewal surfaced inline before approval.
+                </div>
+              </div>
+            </aside>
+          </details>
         </div>
-
-        <aside class="board-specimen" aria-label="Caught monday.com board vs SOW mismatch specimen">
-          <div class="board-specimen__bar">
-            <span class="board-specimen__title">Item #1001 · Cobalt Ridge PenTest SOW</span>
-            <span class="badge badge--blocked_warning">+$3,400 Overage Held</span>
-          </div>
-          <div class="board-specimen__body">
-            <div class="diff-pair">
-              <div class="diff-col">
-                <small>monday.com Budget Col</small>
-                <strong>$15,000.00 USD</strong>
-              </div>
-              <div class="diff-col diff-col--flag">
-                <small>Attached SOW.pdf Total</small>
-                <strong>$18,400.00 USD</strong>
-              </div>
-            </div>
-            <div class="diff-verdict">
-              <strong>Caught before Stage 1 sign-off (+22.7% over budget):</strong> Missing PO flagged &amp; 12-month auto-renewal surfaced inline. Status flipped to <code>Changes Requested</code> with audit note synced to monday.com Updates.
-            </div>
-          </div>
-        </aside>
       </div>
     </section>`
       : `<div style="display:flex;justify-content:space-between;align-items:center;margin-block-end:0.75rem;flex-wrap:wrap;gap:0.5rem;">
@@ -185,6 +197,7 @@ export function renderWorkspacePage(
 
       <div id="live-status-banner" class="callout callout--info" hidden></div>
 
+      ${mode === "overview" ? '<details class="card" id="overview-full-studio" style="margin-block-top:0.85rem;"><summary style="cursor:pointer;font-weight:700;font-size:0.92rem;">Open full multi-stage item pipeline, policy builder &amp; audit log</summary><div style="margin-block-start:0.95rem;">' : ""}
       <details class="card" style="margin-block-end:1rem;"><summary style="cursor:pointer;font-weight:600;">Switch sample board item or preview approver stage</summary><section class="context-bar" style="margin-block-start:0.85rem;" aria-label="Sample board item and role preview controls">
         <div class="field-group">
           <label class="field-label" for="context-item-select">
@@ -430,6 +443,7 @@ export function renderWorkspacePage(
         </div>
       </div>
 
+      ${mode === "overview" ? "</div></details>" : ""}
       <!-- Native <dialog> Side-by-Side Inline Document Preview Drawer -->
       <dialog id="attachment-preview-drawer" class="preview-drawer" closedby="any" aria-labelledby="drawer-title">
         <header class="drawer-header">
